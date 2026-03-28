@@ -63,7 +63,7 @@ Respond ONLY with valid JSON (no markdown, no extra text):
 
   try {
     const message = await anthropic.messages.create({
-      model: "claude-haiku-4-5",
+      model: "claude-sonnet-4-6",
       max_tokens: 8192,
       messages: [{ role: "user", content: prompt }],
     });
