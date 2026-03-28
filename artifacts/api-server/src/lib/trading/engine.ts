@@ -5,9 +5,10 @@ import {
   botStateTable,
   botLogsTable,
 } from "@workspace/db";
-import { eq, desc } from "drizzle-orm";
-import { tickMarkets, getMarkets, getMarket, updateMarketPrice } from "./markets.js";
+import { eq } from "drizzle-orm";
+import { tickMarkets, getMarkets, getMarket } from "./markets.js";
 import { analyzeMarket } from "./aiAnalyzer.js";
+import { batchProcess } from "@workspace/integrations-anthropic-ai/batch";
 import { addLog } from "./logger.js";
 import { broadcast } from "./wsManager.js";
 import { logger } from "../logger.js";
@@ -45,7 +46,6 @@ let botState: BotState = {
 
 const pendingOrders: PendingOrder[] = [];
 let marketTickInterval: NodeJS.Timeout | null = null;
-let aiAnalysisInterval: NodeJS.Timeout | null = null;
 let fillCheckInterval: NodeJS.Timeout | null = null;
 let lastFillReset: number = Date.now();
 
@@ -198,57 +198,83 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
   await saveBotState();
 }
 
-async function runAIAnalysis(): Promise<void> {
+async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): Promise<void> {
   if (!botState.running) return;
-  const markets = getMarkets();
-  // Pick 2 random markets to analyze
-  const shuffled = markets.sort(() => Math.random() - 0.5).slice(0, 2);
+  try {
+    const decision = await analyzeMarket(market);
 
-  for (const market of shuffled) {
-    if (!botState.running) break;
-    try {
-      const decision = await analyzeMarket(market);
-
-      if (
-        decision.action === "POST_ORDERS" &&
-        decision.bid !== null &&
-        decision.ask !== null &&
-        decision.size !== null
-      ) {
-        // Place bid order
-        pendingOrders.push({
-          marketId: market.id,
-          side: "BID",
-          outcome: "YES",
-          price: decision.bid,
-          size: decision.size,
-          placedAt: Date.now(),
-        });
-        // Place ask order
-        pendingOrders.push({
-          marketId: market.id,
-          side: "ASK",
-          outcome: "YES",
-          price: decision.ask,
-          size: decision.size,
-          placedAt: Date.now(),
-        });
-
-        await addLog(
-          "INFO",
-          `Orders placed: BID ${(decision.bid * 100).toFixed(1)}¢ / ASK ${(decision.ask * 100).toFixed(1)}¢ × ${decision.size} shares`,
-          `Spread: ${((decision.ask - decision.bid) * 100).toFixed(1)}¢`
-        );
-      }
-
-      broadcast("analysis", {
+    if (
+      decision.action === "POST_ORDERS" &&
+      decision.bid !== null &&
+      decision.ask !== null &&
+      decision.size !== null
+    ) {
+      pendingOrders.push({
         marketId: market.id,
-        question: market.question,
-        action: decision.action,
-        confidence: decision.confidence,
+        side: "BID",
+        outcome: "YES",
+        price: decision.bid,
+        size: decision.size,
+        placedAt: Date.now(),
       });
+      pendingOrders.push({
+        marketId: market.id,
+        side: "ASK",
+        outcome: "YES",
+        price: decision.ask,
+        size: decision.size,
+        placedAt: Date.now(),
+      });
+
+      await addLog(
+        "INFO",
+        `Orders placed: BID ${(decision.bid * 100).toFixed(1)}¢ / ASK ${(decision.ask * 100).toFixed(1)}¢ × ${decision.size} shares`,
+        `Spread: ${((decision.ask - decision.bid) * 100).toFixed(1)}¢`
+      );
+    }
+
+    broadcast("analysis", {
+      marketId: market.id,
+      question: market.question,
+      action: decision.action,
+      confidence: decision.confidence,
+    });
+  } catch (err) {
+    logger.error({ err, marketId: market.id }, "Market analysis error");
+  }
+}
+
+async function runAIAnalysisContinuous(): Promise<void> {
+  await addLog("INFO", `🧠 AI engine online — analyzing all ${getMarkets().length} markets in parallel (concurrency: 4)`, null);
+
+  while (botState.running) {
+    const markets = getMarkets();
+    const cycleStart = Date.now();
+
+    try {
+      // Analyze ALL markets in parallel, 4 at a time, with automatic retries
+      await batchProcess(
+        markets,
+        async (market) => {
+          if (!botState.running) return;
+          await analyzeAndPlaceOrders(market);
+        },
+        { concurrency: 4, retries: 3 }
+      );
+
+      const elapsed = ((Date.now() - cycleStart) / 1000).toFixed(1);
+      await addLog(
+        "INFO",
+        `✅ Full cycle complete — ${markets.length} markets analyzed in ${elapsed}s`,
+        null
+      );
     } catch (err) {
       logger.error({ err }, "AI analysis cycle error");
+    }
+
+    // Short pause between cycles to avoid hammering the API
+    if (botState.running) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
     }
   }
 }
@@ -321,7 +347,7 @@ export async function startBot(): Promise<void> {
   await addLog("INFO", "🚀 Trading bot started — market making mode active", null);
   broadcast("status", getStatus());
 
-  // Market price tick every 1.5s
+  // Market price tick every 1s
   marketTickInterval = setInterval(() => {
     tickMarkets();
     broadcast("markets", getMarkets().map((m) => ({
@@ -331,20 +357,15 @@ export async function startBot(): Promise<void> {
       volume: m.volume,
       priceHistory: m.priceHistory.slice(-20),
     })));
-  }, 1500);
+  }, 1000);
 
-  // AI analysis every 8s
-  aiAnalysisInterval = setInterval(() => {
-    runAIAnalysis().catch((err) =>
-      logger.error({ err }, "AI analysis interval error")
-    );
-  }, 8000);
+  // Fill check every 300ms
+  fillCheckInterval = setInterval(checkFills, 300);
 
-  // Fill check every 500ms
-  fillCheckInterval = setInterval(checkFills, 500);
-
-  // Run first AI analysis immediately
-  setTimeout(() => runAIAnalysis().catch(() => {}), 2000);
+  // Continuous AI loop — analyzes ALL markets in parallel, restarts immediately after each cycle
+  runAIAnalysisContinuous().catch((err) =>
+    logger.error({ err }, "AI continuous loop crashed")
+  );
 
   await saveBotState();
 }
@@ -356,8 +377,8 @@ export async function stopBot(): Promise<void> {
   botState.startedAt = null;
 
   if (marketTickInterval) clearInterval(marketTickInterval);
-  if (aiAnalysisInterval) clearInterval(aiAnalysisInterval);
   if (fillCheckInterval) clearInterval(fillCheckInterval);
+  // AI continuous loop exits automatically when botState.running = false
 
   pendingOrders.length = 0;
 
