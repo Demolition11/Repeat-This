@@ -1,465 +1,396 @@
-import { useEffect, useRef, useState, useCallback } from "react";
-import { AreaChart, Area, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
+import React, { useEffect, useRef, useState } from "react";
+import { 
+  useGetBotStatus, 
+  useGetMarkets, 
+  useGetTrades, 
+  useGetBotLogs, 
+  useGetAnalysis, 
+  useGetPositions,
+  useStartBot,
+  useStopBot,
+  getGetBotStatusQueryKey
+} from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { AreaChart, Area, ResponsiveContainer, YAxis, Tooltip, XAxis } from "recharts";
+import { format } from "date-fns";
+import { Activity, Power, Square, Terminal, Cpu, Target, Database, BarChart2 } from "lucide-react";
+import { useTradingWebSocket } from "@/hooks/use-trading-ws";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 
-const LOG_TYPES = ["SAFE", "WARN", "DANGER", "INTEL", "SCAN", "TUMOR"];
-
-type LogEntry = {
-  time: string;
-  type: string;
-  message: string;
-};
-
-const INITIAL_LOGS: LogEntry[] = [
-  { time: "02:11", type: "SAFE", message: "SSH daemon" },
-  { time: "02:11", type: "WARN", message: "fetch — unknown CDN" },
-  { time: "02:11", type: "SAFE", message: "poly:data CLEAN" },
-  { time: "02:11", type: "WARN", message: "webpack override" },
-  { time: "02:11", type: "SAFE", message: "agents — deps OK" },
-  { time: "02:12", type: "DANGER", message: "~/.ssh/id_rsa TARGET" },
-  { time: "02:12", type: "SAFE", message: "insider-tracker CLEAN" },
-  { time: "02:12", type: "WARN", message: "blob /bin/native.so" },
-  { time: "02:12", type: "DANGER", message: "eval() in dep" },
-  { time: "02:12", type: "WARN", message: "obfuscated utils.js" },
-  { time: "02:12", type: "SAFE", message: "poly-maker OK" },
-  { time: "02:12", type: "WARN", message: "fetch — unknown CDN" },
-  { time: "02:12", type: "SAFE", message: "poly_data CLEAN" },
-  { time: "02:12", type: "INTEL", message: "0x7a1...f2s flagged" },
-  { time: "02:13", type: "WARN", message: "agents advisory out" },
-  { time: "02:13", type: "WARN", message: "fetch — unknown CDN" },
-  { time: "02:13", type: "SAFE", message: "poly-maker VERIFIED" },
-  { time: "02:13", type: "WARN", message: "unknown pm-helper@0.1.2" },
-  { time: "02:13", type: "DANGER", message: "npm hook + cred dump" },
-  { time: "02:13", type: "INTEL", message: "IoC matches" },
-  { time: "02:13", type: "SCAN", message: "git log — 231 commits" },
-  { time: "02:13", type: "DANGER", message: "npm hook + cred dump" },
-  { time: "02:13", type: "INTEL", message: "IoC matched" },
-  { time: "02:14", type: "WARN", message: "fetch — unknown CDN" },
-  { time: "02:14", type: "SAFE", message: "agents — deps OK" },
-  { time: "02:14", type: "SCAN", message: "binary entropy check" },
-  { time: "02:14", type: "SCAN", message: "tree-shake audit" },
-  { time: "02:14", type: "WARN", message: "typosquat detected" },
-  { time: "02:14", type: "WARN", message: "typosquat detected" },
-  { time: "02:14", type: "DANGER", message: "KEY EXFIL — 45.33.xx" },
-  { time: "02:14", type: "WARN", message: "fetch — unknown CDN" },
-  { time: "02:14", type: "DANGER", message: "eval() in dep" },
-  { time: "02:14", type: "INTEL", message: "3 linked campaigns" },
-  { time: "02:14", type: "DANGER", message: "npm hook + cred dump" },
-  { time: "02:14", type: "SAFE", message: "poly-maker OK" },
-  { time: "02:15", type: "INTEL", message: "takedown pending" },
-  { time: "02:15", type: "DANGER", message: "POLYGON_KEY STEAL" },
-  { time: "02:15", type: "WARN", message: "webpack override" },
-  { time: "02:15", type: "SAFE", message: "polybot SAFE" },
-  { time: "02:15", type: "DANGER", message: "C2 beacon detected" },
-  { time: "02:15", type: "SCAN", message: "star velocity check" },
-  { time: "02:15", type: "DANGER", message: "eval() in dep" },
-  { time: "02:15", type: "INTEL", message: "signature cross-ref" },
-  { time: "02:15", type: "INTEL", message: "0x7a1...f2s flagged" },
-  { time: "02:15", type: "SCAN", message: "manifest check" },
-  { time: "02:15", type: "WARN", message: "typosquat detected" },
-  { time: "02:15", type: "SCAN", message: "hash verify" },
-  { time: "02:15", type: "SCAN", message: "npm audit running" },
-  { time: "02:15", type: "WARN", message: "b64 payload config" },
-  { time: "02:15", type: "WARN", message: "webpack override" },
-  { time: "02:16", type: "INTEL", message: "C2: Moldova" },
-  { time: "02:16", type: "SCAN", message: "pattern prep" },
-];
-
-const REPO_DATA = [
-  { name: "warproxxx/poly_data", stars: 846, forks: 152, age: "14hr", trust: "A", score: 96 },
-  { name: "Polymarket/poly-clob-client", stars: 947, forks: 108, age: "2yr", trust: "A", score: 94 },
-  { name: "NYTE/polyterra", stars: 32, forks: 8, age: "3mo", trust: "A", score: 92 },
-  { name: "pselamy/insider-tracker", stars: 63, forks: 11, age: "10mo", trust: "B", score: 88 },
-  { name: "Polymarket/agents", stars: 2640, forks: 615, age: "10mo", trust: "B", score: 83 },
-  { name: "warproxxx/poly-maker", stars: 963, forks: 381, age: "13mo", trust: "A", score: 80 },
-  { name: "ent0n29/polybot", stars: 316, forks: 74, age: "11mo", trust: "B", score: 74 },
-  { name: "xx/poly-copy-bot", stars: 534, forks: 89, age: "3yr", trust: "C", score: 40 },
-  { name: "pm-arb-engine-v2", stars: 1200, forks: 312, age: "6d", trust: "-", score: 20 },
-  { name: "defi-predict-toolkit", stars: 847, forks: 301, age: "10d", trust: "F", score: 8 },
-  { name: "poly-sniper-pro", stars: 475, forks: 145, age: "4d", trust: "-", score: 5 },
-];
-
-const THREATS = [
-  { name: "excluder-mcp-package@1.0.4", severity: "CRITICAL", desc: ".env exfil via postinstall → 45.33.xx.xx:8443" },
-  { name: "polymarket-copy-trading-bot", severity: "HIGH", desc: "credential harvest masked as bot, 127 installs" },
-  { name: "pm-arb-engine-v2", severity: "HIGH", desc: "+1.25bw in sdb. /lib/native.sa binary" },
-  { name: "polymarket-sniper-pro", severity: "MED", desc: "fetch() → externalco.io/collect" },
-  { name: "defi-prediction-toolkit", severity: "CRITICAL", desc: "eval(stub()) = POLYGON_PRIVATE_KEY" },
-  { name: "clob-trader-utils@0.9.1", severity: "HIGH", desc: "postinstall ~/.ssh/id_rsa + .env + .aws" },
-  { name: "fast-poly-executor", severity: "MED", desc: "os://94.131.xx.xx:9944 keystroke stream" },
-];
-
-const MARKET_INDICATORS = [
-  { name: "BTC_5M", buy: 85, sell: 15 },
-  { name: "TRUMP_DH", buy: 72, sell: 28 },
-  { name: "ETH_5M", buy: 60, sell: 40 },
-  { name: "FED_CUT", buy: 45, sell: 55 },
-  { name: "OIL_65", buy: 35, sell: 65 },
-  { name: "GOLD_2400", buy: 25, sell: 75 },
-  { name: "SPX_5M", buy: 55, sell: 45 },
-];
-
-const ATTACK_IPS = [
-  "→ 45.33.xx.xx:8443",
-  "→ 45.33.xx.xx:8443",
-  "→ 91.215.xx.xx:5000",
-  "→ 45.33.xx.xx:8443",
-  "→ 104.248.xx.xx:5000",
-];
-
-function generateChartData() {
-  const data = [];
-  let value = 100;
-  for (let i = 0; i < 80; i++) {
-    const noise = (Math.random() - 0.48) * 8;
-    value = Math.max(50, value + noise);
-    if (i > 55) value += (i - 55) * 1.2;
-    data.push({ t: i, v: Math.round(value * 100) / 100 });
-  }
-  return data;
-}
-
-const CHART_DATA = generateChartData();
-
-function getLogColor(type: string) {
-  switch (type) {
-    case "SAFE": return "text-green-400";
-    case "WARN": return "text-yellow-400";
-    case "DANGER": return "text-red-500";
-    case "INTEL": return "text-blue-400";
-    case "SCAN": return "text-cyan-400";
-    case "TUMOR": return "text-red-600";
-    default: return "text-green-400";
-  }
-}
-
-function getSeverityColor(severity: string) {
-  switch (severity) {
-    case "CRITICAL": return "text-red-500";
-    case "HIGH": return "text-orange-400";
-    case "MED": return "text-yellow-400";
-    default: return "text-gray-400";
-  }
-}
-
-function getTrustColor(trust: string) {
-  switch (trust) {
-    case "A": return "text-green-400";
-    case "B": return "text-yellow-400";
-    case "C": return "text-orange-400";
-    case "F": return "text-red-500";
-    default: return "text-gray-500";
-  }
-}
-
+// Component for the simulated terminal log feed
 function LogFeed() {
-  const [logs, setLogs] = useState<LogEntry[]>(INITIAL_LOGS);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  const addLog = useCallback(() => {
-    const types = ["SAFE", "WARN", "DANGER", "INTEL", "SCAN"];
-    const messages = [
-      "poly-maker OK", "fetch — unknown CDN", "npm hook + cred dump",
-      "binary entropy check", "IoC matches", "typosquat detected",
-      "eval() in dep", "hash verify", "agents — deps OK",
-      "POLYGON_KEY STEAL", "C2 beacon detected", "manifest check",
-    ];
-    const newLog: LogEntry = {
-      time: `0${Math.floor(Math.random() * 3) + 2}:${Math.floor(Math.random() * 60).toString().padStart(2, "0")}`,
-      type: types[Math.floor(Math.random() * types.length)],
-      message: messages[Math.floor(Math.random() * messages.length)],
-    };
-    setLogs(prev => [...prev.slice(-80), newLog]);
-  }, []);
+  const { data: logs = [] } = useGetBotLogs({ limit: 100 }, { query: { refetchInterval: 5000 } });
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const interval = setInterval(addLog, 400);
-    return () => clearInterval(interval);
-  }, [addLog]);
-
-  useEffect(() => {
-    if (containerRef.current) {
-      containerRef.current.scrollTop = containerRef.current.scrollHeight;
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [logs]);
 
+  const getLogColor = (level: string) => {
+    switch(level) {
+      case "TRADE": return "text-primary text-glow";
+      case "ERROR": return "text-destructive text-glow-red";
+      case "WARN": return "text-warning text-glow-yellow";
+      case "AI": return "text-info text-glow-cyan";
+      default: return "text-muted-foreground";
+    }
+  };
+
   return (
-    <div ref={containerRef} className="overflow-y-auto h-full" style={{ scrollbarWidth: "none" }}>
-      {logs.map((log, i) => (
-        <div key={i} className="flex gap-1 leading-4 py-px">
-          <span className="text-gray-600 shrink-0">{log.time}</span>
-          <span className={`shrink-0 font-bold w-14 ${getLogColor(log.type)}`}>+{log.type}</span>
-          <span className="text-green-300 truncate">{log.message}</span>
-        </div>
-      ))}
+    <div className="flex flex-col h-full overflow-hidden border border-border bg-card/50 box-glow relative">
+      <div className="h-8 border-b border-border bg-secondary/80 flex items-center px-3 sticky top-0 z-10">
+        <Terminal className="w-4 h-4 mr-2 text-primary" />
+        <span className="text-xs tracking-widest text-primary/80">EVENT_STREAM.log</span>
+      </div>
+      <div ref={scrollRef} className="flex-1 overflow-y-auto p-2 space-y-1 font-mono text-[10px] sm:text-xs">
+        {[...logs].reverse().map((log) => (
+          <div key={log.id} className="flex items-start break-words opacity-90 hover:opacity-100 transition-opacity">
+            <span className="text-muted-foreground shrink-0 mr-2">[{format(new Date(log.timestamp), 'HH:mm:ss')}]</span>
+            <span className={cn("shrink-0 w-12 font-bold", getLogColor(log.level))}>{log.level}</span>
+            <span className={cn("ml-2", log.level === 'TRADE' ? 'text-primary' : 'text-foreground/80')}>{log.message}</span>
+            {log.data && <span className="ml-2 text-muted-foreground">({log.data})</span>}
+          </div>
+        ))}
+        {logs.length === 0 && (
+          <div className="text-muted-foreground italic">No logs generated yet...</div>
+        )}
+      </div>
     </div>
   );
 }
 
-function ProgressBar({ value, color = "bg-green-500" }: { value: number; color?: string }) {
+// Sparkline for individual market cards
+function MarketSparkline({ history }: { history: number[] }) {
+  const data = history.map((val, i) => ({ t: i, v: val }));
+  const latest = history[history.length - 1] || 0;
+  
   return (
-    <div className="w-full bg-gray-900 h-2 rounded-none">
-      <div className={`h-2 ${color} transition-all`} style={{ width: `${value}%` }} />
-    </div>
+    <ResponsiveContainer width="100%" height="100%">
+      <AreaChart data={data} margin={{ top: 0, right: 0, bottom: 0, left: 0 }}>
+        <defs>
+          <linearGradient id="colorPrice" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="5%" stopColor="#00ff41" stopOpacity={0.3}/>
+            <stop offset="95%" stopColor="#00ff41" stopOpacity={0}/>
+          </linearGradient>
+        </defs>
+        <YAxis domain={[0, 1]} hide />
+        <Area type="stepAfter" dataKey="v" stroke="#00ff41" strokeWidth={1} fill="url(#colorPrice)" isAnimationActive={false} />
+      </AreaChart>
+    </ResponsiveContainer>
   );
+}
+
+// Track historical P&L for chart
+function usePnlHistory(currentPnl: number | undefined) {
+  const [history, setHistory] = useState<{time: string, pnl: number}[]>([]);
+
+  useEffect(() => {
+    if (currentPnl !== undefined) {
+      setHistory(prev => {
+        const now = format(new Date(), 'HH:mm:ss');
+        if (prev.length === 0 || prev[prev.length - 1].pnl !== currentPnl) {
+          return [...prev, { time: now, pnl: currentPnl }].slice(-60); // keep last 60 points
+        }
+        return prev;
+      });
+    }
+  }, [currentPnl]);
+
+  return history;
 }
 
 export default function Dashboard() {
-  const [time, setTime] = useState(new Date());
-  const [pnl, setPnl] = useState(793.39);
-  const [inventory, setInventory] = useState(5);
+  const queryClient = useQueryClient();
+  useTradingWebSocket(); // Setup live websocket
+  
+  // Queries
+  const { data: status } = useGetBotStatus({ query: { refetchInterval: 3000 } });
+  const { data: markets = [] } = useGetMarkets({ query: { refetchInterval: 5000 } });
+  const { data: trades = [] } = useGetTrades({ limit: 50 }, { query: { refetchInterval: 5000 } });
+  const { data: positions = [] } = useGetPositions({ query: { refetchInterval: 5000 } });
+  const { data: analysis = [] } = useGetAnalysis({ query: { refetchInterval: 10000 } });
 
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setTime(new Date());
-      setPnl(prev => prev + (Math.random() - 0.45) * 2);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, []);
+  // Mutations
+  const { mutate: startBot, isPending: isStarting } = useStartBot({
+    mutation: { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() }) }
+  });
+  const { mutate: stopBot, isPending: isStopping } = useStopBot({
+    mutation: { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() }) }
+  });
 
-  const uptime = `00:${String(Math.floor((time.getSeconds() / 60) * 60 + time.getSeconds()) % 60).padStart(2, "0")}:${String(time.getSeconds()).padStart(2, "0")}`;
+  const pnlHistory = usePnlHistory(status?.pnl);
+
+  const isRunning = status?.running || false;
 
   return (
-    <div className="w-screen h-screen bg-black text-green-400 font-mono text-xs overflow-hidden flex flex-col">
-      {/* Top Header */}
-      <div className="border-b border-green-900 px-2 py-1 flex items-center justify-between bg-black shrink-0">
+    <div className="h-screen w-screen bg-background text-foreground font-mono flex flex-col crt selection:bg-primary selection:text-black">
+      <div className="scanline" />
+      
+      {/* HEADER */}
+      <header className="h-14 border-b border-border bg-secondary flex items-center justify-between px-4 sm:px-6 shrink-0 z-10 box-glow">
         <div className="flex items-center gap-4">
-          <span className="text-green-400 font-bold tracking-widest text-sm">REPO SENTINEL</span>
-        </div>
-        <div className="flex items-center gap-4 text-green-600 text-xs">
-          <span>SYS <span className="text-green-400">v3.1.7</span></span>
-          <span>PID <span className="text-green-400">44821</span></span>
-          <span>MODE <span className="text-yellow-400 font-bold">DEEP</span></span>
-          <span>REPOS <span className="text-green-400">664</span></span>
-          <span>NET <span className="text-green-400">SYNC</span></span>
-        </div>
-        <div className="text-red-500 font-bold blink text-xs tracking-widest">● SCANNING</div>
-      </div>
-
-      {/* Sub-header stats */}
-      <div className="border-b border-green-900 px-2 py-px flex items-center gap-6 bg-black shrink-0 text-xs">
-        <span className="text-green-600">SCANNED <span className="text-green-400">227</span></span>
-        <span className="text-red-600">MALICIOUS <span className="text-red-500">38</span></span>
-        <span className="text-yellow-600">SUSPECT <span className="text-yellow-400">58</span></span>
-        <span className="text-green-600">CLEAN <span className="text-green-400">82</span></span>
-        <span className="text-green-600">DEPS <span className="text-green-400">2 289</span></span>
-        <span className="text-red-600">KEYS <span className="text-red-500">36</span></span>
-        <span className="text-green-600">LATENCY <span className="text-green-400">2ms</span></span>
-        <span className="text-green-600">UPTIME <span className="text-green-400">{uptime}</span></span>
-      </div>
-
-      {/* Main Content */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Left Column - Log Feed */}
-        <div className="w-52 border-r border-green-900 flex flex-col overflow-hidden shrink-0">
-          <div className="text-green-600 px-1 py-px border-b border-green-900 shrink-0">
-            ● EVENT STREAM
+          <div className="flex items-center gap-2 text-primary font-display font-bold text-xl tracking-wider text-glow">
+            <Activity className="w-5 h-5" />
+            OMNI_TRADE_OS
           </div>
-          <div className="flex-1 overflow-hidden px-1">
-            <LogFeed />
+          <div className="hidden md:flex items-center gap-2 ml-8 border-l border-border pl-8">
+            <span className="text-muted-foreground text-xs uppercase">System Status:</span>
+            {isRunning ? (
+              <span className="flex items-center text-primary text-xs font-bold text-glow blink">
+                <span className="w-2 h-2 rounded-full bg-primary mr-2 animate-pulse" />
+                ONLINE & TRADING
+              </span>
+            ) : (
+              <span className="flex items-center text-warning text-xs font-bold text-glow-yellow">
+                <span className="w-2 h-2 rounded-full bg-warning mr-2" />
+                STANDBY
+              </span>
+            )}
           </div>
         </div>
 
-        {/* Center Column */}
-        <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Stats Row */}
-          <div className="border-b border-green-900 px-2 py-1 flex items-center gap-8 shrink-0">
-            <div className="text-center">
-              <div className="text-red-500 font-bold text-xl">668</div>
-              <div className="text-red-600 text-xs">MALICIOUS</div>
+        <div className="flex items-center gap-4">
+          <div className="hidden sm:flex flex-col items-end mr-4">
+            <span className="text-[10px] text-muted-foreground uppercase">Session P&L</span>
+            <span className={cn("font-bold text-lg leading-none", (status?.pnl ?? 0) >= 0 ? "text-primary text-glow" : "text-destructive text-glow-red")}>
+              {(status?.pnl ?? 0) >= 0 ? '+' : ''}${(status?.pnl ?? 0).toFixed(2)}
+            </span>
+          </div>
+
+          {isRunning ? (
+            <Button variant="destructive" size="sm" onClick={() => stopBot()} disabled={isStopping} className="font-bold tracking-widest gap-2">
+              <Square className="w-4 h-4 fill-current" />
+              HALT
+            </Button>
+          ) : (
+            <Button variant="cyber" size="sm" onClick={() => startBot()} disabled={isStarting} className="font-bold gap-2">
+              <Power className="w-4 h-4" />
+              INITIALIZE
+            </Button>
+          )}
+        </div>
+      </header>
+
+      {/* MAIN LAYOUT */}
+      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden p-2 gap-2">
+        
+        {/* LEFT PANEL: Logs */}
+        <aside className="w-full lg:w-72 xl:w-80 flex-shrink-0 flex flex-col h-48 lg:h-full">
+          <LogFeed />
+        </aside>
+
+        {/* CENTER PANEL: Markets, Chart, Trades */}
+        <main className="flex-1 flex flex-col min-w-0 h-full gap-2">
+          
+          {/* Top: Market Cards Grid */}
+          <div className="h-36 sm:h-48 border border-border bg-card/30 p-2 overflow-x-auto flex gap-2 shrink-0 custom-scrollbar box-glow relative">
+            <div className="absolute top-0 right-0 bg-secondary/80 px-2 py-0.5 text-[9px] text-muted-foreground border-b border-l border-border z-10">
+              ACTIVE_MARKETS
             </div>
-            <div className="text-center">
-              <div className="text-yellow-400 font-bold text-xl">14,285</div>
-              <div className="text-yellow-600 text-xs">VICTIMS</div>
+            {markets.map(market => (
+              <div key={market.id} className="w-48 sm:w-56 shrink-0 border border-border bg-background flex flex-col overflow-hidden group hover:border-primary/50 transition-colors">
+                <div className="p-2 border-b border-border bg-secondary/50 flex-1 flex flex-col justify-between">
+                  <div className="text-[10px] sm:text-xs font-bold leading-tight line-clamp-2 mb-1" title={market.question}>
+                    {market.question}
+                  </div>
+                  <div className="flex justify-between items-center mt-auto">
+                    <Badge variant="outline" className="text-[9px] px-1 py-0 h-4 border-primary/30 text-primary/70">{market.category}</Badge>
+                    <span className="text-[10px] text-muted-foreground">${(market.volume/1000).toFixed(0)}k Vol</span>
+                  </div>
+                </div>
+                <div className="h-12 relative border-b border-border bg-black/40">
+                  <MarketSparkline history={market.priceHistory} />
+                  <div className="absolute inset-0 flex items-center justify-between px-2 pointer-events-none">
+                     <div className="bg-background/80 px-1 border border-border text-[10px] font-bold">Y: {(market.yesPrice*100).toFixed(1)}</div>
+                     <div className="bg-background/80 px-1 border border-border text-[10px] font-bold text-muted-foreground">N: {(market.noPrice*100).toFixed(1)}</div>
+                  </div>
+                </div>
+                <div className="h-1 flex">
+                  <div className="bg-primary h-full transition-all duration-500" style={{ width: `${market.yesPrice * 100}%` }} />
+                  <div className="bg-destructive/50 h-full flex-1 transition-all duration-500" />
+                </div>
+              </div>
+            ))}
+            {markets.length === 0 && <div className="m-auto text-muted-foreground animate-pulse text-sm">Awaiting market sync...</div>}
+          </div>
+
+          {/* Middle: P&L Chart */}
+          <div className="flex-1 border border-border bg-card/30 min-h-0 flex flex-col relative box-glow">
+            <div className="h-8 border-b border-border bg-secondary/80 flex items-center justify-between px-3 shrink-0">
+              <div className="flex items-center text-xs tracking-widest text-primary/80">
+                <BarChart2 className="w-4 h-4 mr-2" />
+                PERFORMANCE_METRICS
+              </div>
+              {isRunning && <div className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />}
             </div>
-            <div className="text-center">
-              <div className="text-red-500 font-bold text-xl">$1.7M</div>
-              <div className="text-red-600 text-xs">STOLEN</div>
-            </div>
-            <div className="text-center">
-              <div className="text-green-400 font-bold text-xl">7</div>
-              <div className="text-green-600 text-xs">DAYS</div>
-            </div>
-            <div className="text-center">
-              <div className="text-green-400 font-bold text-xl">92.4%</div>
-              <div className="text-green-600 text-xs">LOSS</div>
+            <div className="flex-1 p-2 min-h-0">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={pnlHistory}>
+                  <defs>
+                    <linearGradient id="pnlG" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#00ff41" stopOpacity={0.4}/>
+                      <stop offset="95%" stopColor="#00ff41" stopOpacity={0}/>
+                    </linearGradient>
+                  </defs>
+                  <Tooltip 
+                    contentStyle={{ backgroundColor: '#020502', borderColor: '#0a300a', fontFamily: 'monospace', fontSize: '12px' }}
+                    itemStyle={{ color: '#00ff41' }}
+                  />
+                  <Area type="stepAfter" dataKey="pnl" stroke="#00ff41" strokeWidth={2} fill="url(#pnlG)" isAnimationActive={false} />
+                </AreaChart>
+              </ResponsiveContainer>
+              {pnlHistory.length === 0 && (
+                <div className="absolute inset-0 flex items-center justify-center text-muted-foreground text-xs pointer-events-none">
+                  Insufficient data for visualization...
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Repo Table */}
-          <div className="border-b border-green-900 shrink-0">
-            <div className="px-2 py-px text-green-600 text-xs">● REPOSITORY SCAN</div>
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-green-600 border-b border-green-900">
-                  <th className="text-left px-2 py-px">REPOSITORY</th>
-                  <th className="text-right px-1">STARS</th>
-                  <th className="text-right px-1">FORKS</th>
-                  <th className="text-right px-1">AGE</th>
-                  <th className="text-right px-1">IDS</th>
-                  <th className="text-right px-1">TRUST</th>
-                </tr>
-              </thead>
-              <tbody>
-                {REPO_DATA.map((repo, i) => (
-                  <tr key={i} className="border-b border-green-950 hover:bg-green-950">
-                    <td className="px-2 py-px text-green-300 flex items-center gap-1">
-                      <span className="text-green-600">●</span>
-                      <span className="truncate max-w-40">{repo.name}</span>
-                    </td>
-                    <td className="text-right px-1 text-green-400">+{(repo.stars / 1000).toFixed(repo.stars > 999 ? 1 : 0)}{repo.stars > 999 ? "k" : ""}</td>
-                    <td className="text-right px-1 text-green-400">{repo.forks}</td>
-                    <td className="text-right px-1 text-green-600">{repo.age}</td>
-                    <td className="text-right px-1">
-                      <div className="w-16 ml-auto">
-                        <ProgressBar value={repo.score} color={repo.score > 70 ? "bg-green-500" : repo.score > 30 ? "bg-yellow-500" : "bg-red-500"} />
-                      </div>
-                    </td>
-                    <td className={`text-right px-2 font-bold ${getTrustColor(repo.trust)}`}>{repo.trust}</td>
+          {/* Bottom: Trades */}
+          <div className="h-48 sm:h-56 lg:h-64 border border-border bg-card/50 flex flex-col shrink-0 box-glow relative">
+            <div className="h-8 border-b border-border bg-secondary/80 flex items-center px-3 shrink-0 sticky top-0">
+              <Database className="w-4 h-4 mr-2 text-primary" />
+              <span className="text-xs tracking-widest text-primary/80">TRANSACTION_LEDGER</span>
+            </div>
+            <div className="flex-1 overflow-auto">
+              <table className="w-full text-left border-collapse text-[10px] sm:text-xs">
+                <thead className="sticky top-0 bg-card/90 backdrop-blur border-b border-border z-10 text-muted-foreground">
+                  <tr>
+                    <th className="p-2 font-normal">TIME</th>
+                    <th className="p-2 font-normal">MARKET</th>
+                    <th className="p-2 font-normal">ACTION</th>
+                    <th className="p-2 font-normal text-right">PRICE</th>
+                    <th className="p-2 font-normal text-right">SIZE</th>
+                    <th className="p-2 font-normal text-right">P&L</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {trades.map((trade) => (
+                    <tr key={trade.id} className="border-b border-border/50 hover:bg-secondary/50 transition-colors">
+                      <td className="p-2 text-muted-foreground whitespace-nowrap">{format(new Date(trade.timestamp), 'HH:mm:ss')}</td>
+                      <td className="p-2 truncate max-w-[120px] sm:max-w-[200px]" title={trade.marketQuestion}>{trade.marketQuestion}</td>
+                      <td className="p-2">
+                        <span className={cn("px-1 border font-bold", trade.side === 'BUY' ? "border-primary/50 text-primary" : "border-destructive/50 text-destructive")}>
+                          {trade.side} {trade.outcome}
+                        </span>
+                      </td>
+                      <td className="p-2 text-right">{(trade.price * 100).toFixed(1)}¢</td>
+                      <td className="p-2 text-right text-foreground/80">{trade.size}</td>
+                      <td className={cn("p-2 text-right font-bold", trade.pnl > 0 ? "text-primary text-glow" : trade.pnl < 0 ? "text-destructive text-glow-red" : "text-muted-foreground")}>
+                        {trade.pnl > 0 ? '+' : ''}{trade.pnl !== 0 ? `$${trade.pnl.toFixed(2)}` : '0.00'}
+                      </td>
+                    </tr>
+                  ))}
+                  {trades.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-4 text-center text-muted-foreground italic">No transactions recorded in current session.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </main>
+
+        {/* RIGHT PANEL: Stats, Positions, AI */}
+        <aside className="w-full lg:w-72 xl:w-80 flex-shrink-0 flex flex-col gap-2 h-[800px] lg:h-auto">
+          
+          {/* Stats Grid */}
+          <div className="grid grid-cols-2 gap-2 shrink-0">
+            <StatCard label="BALANCE" value={`$${(status?.balance ?? 10000).toFixed(2)}`} />
+            <StatCard label="WIN RATE" value={`${((status?.winRate ?? 0) * 100).toFixed(1)}%`} highlight={true} />
+            <StatCard label="SHARPE" value={(status?.sharpe ?? 0).toFixed(2)} />
+            <StatCard label="TOTAL TRADES" value={status?.totalTrades ?? 0} />
+            <StatCard label="FILLS/SEC" value={status?.fillsPerSecond ?? 0} />
+            <StatCard label="INVENTORY" value={status?.inventory ?? 0} />
           </div>
 
-          {/* Chart Area */}
-          <div className="flex-1 flex overflow-hidden">
-            <div className="flex-1 flex flex-col overflow-hidden">
-              <div className="px-2 py-px text-green-600 text-xs border-b border-green-900 shrink-0">
-                ● SESSION P&L — SPREAD CAPTURE
-              </div>
-              <div className="flex-1 relative">
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="text-green-400 font-bold text-2xl z-10">
-                    +${pnl.toFixed(2)}
-                  </span>
+          {/* Positions */}
+          <div className="h-48 border border-border bg-card/50 flex flex-col shrink-0 box-glow relative">
+            <div className="h-8 border-b border-border bg-secondary/80 flex items-center px-3 shrink-0">
+              <Target className="w-4 h-4 mr-2 text-primary" />
+              <span className="text-xs tracking-widest text-primary/80">ACTIVE_POSITIONS</span>
+            </div>
+            <div className="flex-1 overflow-auto">
+              {positions.length > 0 ? (
+                <div className="flex flex-col gap-1 p-2">
+                  {positions.filter(p => p.shares > 0).map((pos, idx) => (
+                    <div key={idx} className="border border-border/50 bg-background p-2 text-xs">
+                      <div className="truncate text-primary/80 mb-1" title={pos.marketQuestion}>{pos.marketQuestion}</div>
+                      <div className="flex justify-between items-center mt-1">
+                        <Badge variant="outline" className="text-[10px] py-0">{pos.shares} {pos.outcome}</Badge>
+                        <div className="flex gap-2 text-[10px]">
+                          <span className="text-muted-foreground">Avg: {(pos.avgPrice*100).toFixed(1)}¢</span>
+                          <span className={cn("font-bold", pos.unrealizedPnl >= 0 ? "text-primary" : "text-destructive")}>
+                            {pos.unrealizedPnl >= 0 ? '+' : ''}{pos.unrealizedPnl.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  {positions.filter(p => p.shares > 0).length === 0 && (
+                    <div className="text-center text-muted-foreground text-xs mt-4">No open positions.</div>
+                  )}
                 </div>
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={CHART_DATA} margin={{ top: 5, right: 5, bottom: 0, left: 0 }}>
-                    <defs>
-                      <linearGradient id="pnl" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#22c55e" stopOpacity={0.3} />
-                        <stop offset="95%" stopColor="#22c55e" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <XAxis dataKey="t" hide />
-                    <YAxis hide domain={["auto", "auto"]} />
-                    <Area type="monotone" dataKey="v" stroke="#22c55e" fill="url(#pnl)" strokeWidth={1.5} dot={false} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-              {/* Attribution */}
-              <div className="text-center text-green-900 py-px text-xs border-t border-green-950 shrink-0">OHMO.AI</div>
-            </div>
-
-            {/* Right Stats */}
-            <div className="w-28 border-l border-green-900 flex flex-col shrink-0 p-1 gap-2">
-              <div className="text-center border-b border-green-900 pb-1">
-                <div className="text-green-600 text-xs">WIN RATE</div>
-                <div className="text-green-400 font-bold text-lg">96.4%</div>
-              </div>
-              <div className="text-center border-b border-green-900 pb-1">
-                <div className="text-green-600 text-xs">SHARPE</div>
-                <div className="text-green-400 font-bold text-lg">2.21</div>
-              </div>
-              <div className="text-center border-b border-green-900 pb-1">
-                <div className="text-green-600 text-xs">SPREAD</div>
-                <div className="text-green-400 font-bold text-base">$0.025</div>
-              </div>
-              <div className="text-center border-b border-green-900 pb-1">
-                <div className="text-green-600 text-xs">FILLS/S</div>
-                <div className="text-green-400 font-bold text-lg">15.1</div>
-              </div>
-              <div className="text-center">
-                <div className="text-green-600 text-xs">INVENTORY</div>
-                <div className="text-green-400 font-bold text-lg">+{inventory}</div>
-              </div>
+              ) : (
+                <div className="flex h-full items-center justify-center text-muted-foreground text-xs">Empty portfolio.</div>
+              )}
             </div>
           </div>
 
-          {/* Strategy Engine */}
-          <div className="border-t border-green-900 px-2 py-1 shrink-0 text-xs">
-            <div className="text-green-600 mb-1">● STRATEGY ENGINE</div>
-            <div className="flex gap-4 flex-wrap">
-              <span className="text-green-600">post_bid P = <span className="text-green-400">0.47</span></span>
-              <span className="text-green-600">post_ask P = <span className="text-green-400">0.54</span></span>
-              <span className="text-green-600">spread = <span className="text-green-400">0.027</span></span>
-              <span className="text-green-600">VPIN = <span className="text-green-400">0.23</span></span>
-              <span className="text-green-600">inventory = <span className="text-green-400">+3</span></span>
+          {/* AI Analysis Feed */}
+          <div className="flex-1 border border-border bg-card/50 flex flex-col min-h-0 box-glow relative">
+            <div className="h-8 border-b border-border bg-secondary/80 flex items-center px-3 shrink-0 sticky top-0">
+              <Cpu className="w-4 h-4 mr-2 text-info" />
+              <span className="text-xs tracking-widest text-info/80">CLAUDE_NEURAL_NET</span>
             </div>
-            <div className="flex gap-4 mt-1 flex-wrap">
-              <span className="text-green-600">profit = <span className="text-green-400">1(spread × qty)</span></span>
-              <span className="text-green-600">kill_switch = <span className="text-yellow-400">STANDBY</span></span>
-              <span className="text-green-600">VPIN &gt; 0.8 = <span className="text-red-500">HALT</span></span>
-            </div>
-          </div>
-
-          {/* Dependency Audit */}
-          <div className="border-t border-green-900 px-2 py-1 shrink-0 text-xs">
-            <div className="text-green-600 mb-1">● DEPENDENCY AUDIT</div>
-            <div className="flex gap-4 flex-wrap">
-              <span className="text-green-600">solars <span className="text-green-400">0.12.1 ✓ clean</span></span>
-              <span className="text-green-600">py-clob-client <span className="text-green-400">0.1+ ✓ clean</span></span>
-              <span className="text-green-600">pvicorn <span className="text-green-400">0.20.1 ✓ clean</span></span>
-              <span className="text-green-600">fastapi <span className="text-green-400">0.100.3 ✓ clean</span></span>
-            </div>
-          </div>
-        </div>
-
-        {/* Right Column */}
-        <div className="w-52 border-l border-green-900 flex flex-col overflow-hidden shrink-0">
-          {/* Threat Intelligence */}
-          <div className="border-b border-green-900 shrink-0">
-            <div className="px-2 py-px text-red-600 text-xs">● THREAT INTELLIGENCE</div>
-            <div className="overflow-y-auto max-h-48" style={{ scrollbarWidth: "none" }}>
-              {THREATS.map((threat, i) => (
-                <div key={i} className="px-2 py-1 border-b border-green-950">
-                  <div className={`font-bold text-xs ${getSeverityColor(threat.severity)}`}>{threat.name}</div>
-                  <div className="text-green-600 text-xs leading-3 mt-px">{threat.desc}</div>
-                  <div className={`text-xs mt-px ${getSeverityColor(threat.severity)}`}>{threat.severity}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Buy/Sell Pressure */}
-          <div className="border-b border-green-900 shrink-0">
-            <div className="px-2 py-px text-green-600 text-xs">● BUY — PRESSURE — SELL</div>
-            <div className="px-2 py-1 space-y-1">
-              {MARKET_INDICATORS.map((m, i) => (
-                <div key={i}>
-                  <div className="text-green-600 text-xs mb-px">{m.name}</div>
-                  <div className="flex h-2">
-                    <div className="bg-green-500 h-full" style={{ width: `${m.buy}%` }} />
-                    <div className="bg-red-500 h-full flex-1" />
+            <div className="flex-1 overflow-y-auto p-2 space-y-2">
+              {analysis.map(item => (
+                <div key={item.id} className="border border-border/50 bg-background/50 p-2 text-[10px] sm:text-xs">
+                  <div className="flex justify-between items-start mb-1">
+                    <span className="text-muted-foreground truncate mr-2" title={item.marketQuestion}>{item.marketQuestion}</span>
+                    <Badge variant={item.action === 'POST_ORDERS' ? 'default' : 'warning'} className="text-[9px] py-0 shrink-0">
+                      {item.action}
+                    </Badge>
+                  </div>
+                  <p className="text-foreground/80 leading-relaxed mb-2 break-words border-l-2 border-info/50 pl-2 py-0.5">
+                    {item.reasoning}
+                  </p>
+                  <div className="flex items-center justify-between bg-black/40 p-1 border border-border/30">
+                    <span className="text-muted-foreground">CONF: {(item.confidence * 100).toFixed(0)}%</span>
+                    {item.action === 'POST_ORDERS' && (
+                      <span className="text-primary font-bold">
+                        B: {(item.bid! * 100).toFixed(1)}¢ | A: {(item.ask! * 100).toFixed(1)}¢ [{item.size}]
+                      </span>
+                    )}
                   </div>
                 </div>
               ))}
+              {analysis.length === 0 && (
+                <div className="text-center text-muted-foreground italic text-xs mt-4">Awaiting neural net analysis...</div>
+              )}
             </div>
           </div>
+        </aside>
 
-          {/* Attack Networks */}
-          <div className="flex-1 overflow-hidden">
-            <div className="px-2 py-px text-red-600 text-xs border-b border-green-900">● ATTACK NETWORKS</div>
-            <div className="px-2 py-1 space-y-px">
-              {ATTACK_IPS.map((ip, i) => (
-                <div key={i} className={`text-xs ${i % 2 === 0 ? "text-red-500" : i % 3 === 0 ? "text-orange-400" : "text-red-400"}`}>
-                  {ip}
-                </div>
-              ))}
-            </div>
-            <div className="px-2 py-2 flex items-center justify-center">
-              <div className="relative w-12 h-12">
-                <div className="absolute inset-0 rounded-full border border-red-700 animate-spin" style={{ animationDuration: "3s" }} />
-                <div className="absolute inset-2 rounded-full border border-red-800 animate-spin" style={{ animationDuration: "2s", animationDirection: "reverse" }} />
-                <div className="absolute inset-4 rounded-full border border-red-900" />
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <div className="w-2 h-2 bg-red-500 rounded-full blink" />
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
+    </div>
+  );
+}
+
+// Reusable mini stat card
+function StatCard({ label, value, highlight = false }: { label: string, value: string | number, highlight?: boolean }) {
+  return (
+    <div className="border border-border bg-card/30 p-2 flex flex-col items-center justify-center text-center hover:bg-secondary/40 transition-colors">
+      <span className="text-[10px] text-muted-foreground tracking-wider mb-1">{label}</span>
+      <span className={cn("text-lg font-bold font-display tracking-wide", highlight ? "text-primary text-glow" : "text-foreground")}>
+        {value}
+      </span>
     </div>
   );
 }

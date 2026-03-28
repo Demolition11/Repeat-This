@@ -1,0 +1,122 @@
+import { Router, type IRouter } from "express";
+import { db } from "@workspace/db";
+import {
+  tradesTable,
+  positionsTable,
+  botLogsTable,
+  marketAnalysisTable,
+} from "@workspace/db";
+import { desc } from "drizzle-orm";
+import { startBot, stopBot, getStatus } from "../lib/trading/engine.js";
+import { getMarkets } from "../lib/trading/markets.js";
+import {
+  GetBotStatusResponse,
+  StartBotResponse,
+  StopBotResponse,
+  GetMarketsResponse,
+  GetTradesResponse,
+  GetPositionsResponse,
+  GetBotLogsResponse,
+  GetAnalysisResponse,
+} from "@workspace/api-zod";
+
+const router: IRouter = Router();
+
+router.get("/bot/status", async (_req, res) => {
+  const status = getStatus();
+  res.json(GetBotStatusResponse.parse(status));
+});
+
+router.post("/bot/start", async (_req, res) => {
+  await startBot();
+  res.json(StartBotResponse.parse({ success: true, message: "Bot started" }));
+});
+
+router.post("/bot/stop", async (_req, res) => {
+  await stopBot();
+  res.json(StopBotResponse.parse({ success: true, message: "Bot stopped" }));
+});
+
+router.get("/bot/markets", (_req, res) => {
+  const markets = getMarkets().map((m) => ({
+    id: m.id,
+    question: m.question,
+    category: m.category,
+    yesPrice: m.yesPrice,
+    noPrice: m.noPrice,
+    volume: m.volume,
+    liquidity: m.liquidity,
+    endDate: m.endDate,
+    priceHistory: m.priceHistory.slice(-30),
+  }));
+  res.json(GetMarketsResponse.parse(markets));
+});
+
+router.get("/bot/trades", async (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 50, 200);
+  const trades = await db
+    .select()
+    .from(tradesTable)
+    .orderBy(desc(tradesTable.timestamp))
+    .limit(limit);
+  res.json(
+    GetTradesResponse.parse(
+      trades.map((t) => ({
+        ...t,
+        timestamp: t.timestamp.toISOString(),
+      }))
+    )
+  );
+});
+
+router.get("/bot/positions", async (_req, res) => {
+  const positions = await db.select().from(positionsTable);
+  res.json(
+    GetPositionsResponse.parse(
+      positions.map((p) => ({
+        marketId: p.marketId,
+        marketQuestion: p.marketQuestion,
+        outcome: p.outcome,
+        shares: p.shares,
+        avgPrice: p.avgPrice,
+        currentPrice: p.currentPrice,
+        unrealizedPnl: p.unrealizedPnl,
+      }))
+    )
+  );
+});
+
+router.get("/bot/logs", async (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 100, 500);
+  const logs = await db
+    .select()
+    .from(botLogsTable)
+    .orderBy(desc(botLogsTable.timestamp))
+    .limit(limit);
+  res.json(
+    GetBotLogsResponse.parse(
+      logs.map((l) => ({
+        ...l,
+        timestamp: l.timestamp.toISOString(),
+      }))
+    )
+  );
+});
+
+router.get("/bot/analysis", async (_req, res) => {
+  const analysis = await db
+    .select()
+    .from(marketAnalysisTable)
+    .orderBy(desc(marketAnalysisTable.timestamp))
+    .limit(20);
+  res.json(
+    GetAnalysisResponse.parse(
+      analysis.map((a) => ({
+        ...a,
+        timestamp: a.timestamp.toISOString(),
+      }))
+    )
+  );
+});
+
+export default router;

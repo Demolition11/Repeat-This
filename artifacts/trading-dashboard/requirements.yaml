@@ -1,0 +1,7 @@
+packages:
+  "recharts": "For the live P&L charts and market sparklines"
+  "framer-motion": "For smooth layout transitions and cyberpunk animations"
+  "lucide-react": "For UI icons in the dashboard"
+  "date-fns": "For formatting timestamps in logs and trades"
+  "clsx": "For merging tailwind classes"
+  "tailwind-merge": "For merging tailwind classes"

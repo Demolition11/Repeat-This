@@ -1,15 +1,16 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: Trading Bot API
 servers:
   - url: /api
     description: Base API path
 tags:
   - name: health
     description: Health operations
+  - name: bot
+    description: Trading bot operations
 paths:
   /healthz:
     get:
@@ -24,6 +25,124 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /bot/status:
+    get:
+      operationId: getBotStatus
+      tags: [bot]
+      summary: Get bot status and P&L summary
+      responses:
+        "200":
+          description: Bot status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotStatus"
+  /bot/start:
+    post:
+      operationId: startBot
+      tags: [bot]
+      summary: Start the trading bot
+      responses:
+        "200":
+          description: Bot started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotActionResponse"
+  /bot/stop:
+    post:
+      operationId: stopBot
+      tags: [bot]
+      summary: Stop the trading bot
+      responses:
+        "200":
+          description: Bot stopped
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BotActionResponse"
+  /bot/markets:
+    get:
+      operationId: getMarkets
+      tags: [bot]
+      summary: List all simulated markets
+      responses:
+        "200":
+          description: List of markets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Market"
+  /bot/trades:
+    get:
+      operationId: getTrades
+      tags: [bot]
+      summary: Get recent trades
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+      responses:
+        "200":
+          description: List of trades
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Trade"
+  /bot/positions:
+    get:
+      operationId: getPositions
+      tags: [bot]
+      summary: Get current positions
+      responses:
+        "200":
+          description: Current positions
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Position"
+  /bot/logs:
+    get:
+      operationId: getBotLogs
+      tags: [bot]
+      summary: Get bot event logs
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: Log entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BotLog"
+  /bot/analysis:
+    get:
+      operationId: getAnalysis
+      tags: [bot]
+      summary: Get latest Claude AI market analysis entries
+      responses:
+        "200":
+          description: Analysis entries
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MarketAnalysis"
 components:
   schemas:
     HealthStatus:
@@ -33,4 +152,197 @@ components:
           type: string
       required:
         - status
-
+    BotStatus:
+      type: object
+      properties:
+        running:
+          type: boolean
+        startedAt:
+          type: string
+          nullable: true
+        balance:
+          type: number
+        pnl:
+          type: number
+        pnlPercent:
+          type: number
+        totalTrades:
+          type: integer
+        winRate:
+          type: number
+        sharpe:
+          type: number
+        fillsPerSecond:
+          type: number
+        spread:
+          type: number
+        inventory:
+          type: integer
+      required:
+        - running
+        - startedAt
+        - balance
+        - pnl
+        - pnlPercent
+        - totalTrades
+        - winRate
+        - sharpe
+        - fillsPerSecond
+        - spread
+        - inventory
+    BotActionResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        message:
+          type: string
+      required:
+        - success
+        - message
+    Market:
+      type: object
+      properties:
+        id:
+          type: string
+        question:
+          type: string
+        category:
+          type: string
+        yesPrice:
+          type: number
+        noPrice:
+          type: number
+        volume:
+          type: number
+        liquidity:
+          type: number
+        endDate:
+          type: string
+        priceHistory:
+          type: array
+          items:
+            type: number
+      required:
+        - id
+        - question
+        - category
+        - yesPrice
+        - noPrice
+        - volume
+        - liquidity
+        - endDate
+        - priceHistory
+    Trade:
+      type: object
+      properties:
+        id:
+          type: integer
+        marketId:
+          type: string
+        marketQuestion:
+          type: string
+        side:
+          type: string
+        outcome:
+          type: string
+        price:
+          type: number
+        size:
+          type: number
+        pnl:
+          type: number
+        timestamp:
+          type: string
+      required:
+        - id
+        - marketId
+        - marketQuestion
+        - side
+        - outcome
+        - price
+        - size
+        - pnl
+        - timestamp
+    Position:
+      type: object
+      properties:
+        marketId:
+          type: string
+        marketQuestion:
+          type: string
+        outcome:
+          type: string
+        shares:
+          type: number
+        avgPrice:
+          type: number
+        currentPrice:
+          type: number
+        unrealizedPnl:
+          type: number
+      required:
+        - marketId
+        - marketQuestion
+        - outcome
+        - shares
+        - avgPrice
+        - currentPrice
+        - unrealizedPnl
+    BotLog:
+      type: object
+      properties:
+        id:
+          type: integer
+        level:
+          type: string
+        message:
+          type: string
+        data:
+          type: string
+          nullable: true
+        timestamp:
+          type: string
+      required:
+        - id
+        - level
+        - message
+        - data
+        - timestamp
+    MarketAnalysis:
+      type: object
+      properties:
+        id:
+          type: integer
+        marketId:
+          type: string
+        marketQuestion:
+          type: string
+        action:
+          type: string
+        reasoning:
+          type: string
+        bid:
+          type: number
+          nullable: true
+        ask:
+          type: number
+          nullable: true
+        size:
+          type: number
+          nullable: true
+        confidence:
+          type: number
+        timestamp:
+          type: string
+      required:
+        - id
+        - marketId
+        - marketQuestion
+        - action
+        - reasoning
+        - bid
+        - ask
+        - size
+        - confidence
+        - timestamp
