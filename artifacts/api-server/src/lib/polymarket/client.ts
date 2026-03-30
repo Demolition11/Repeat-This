@@ -48,7 +48,7 @@ export async function fetchTopMarkets(limit = 12): Promise<PolyMarket[]> {
   };
 
   const data = await fetchJson<GammaMarket[]>(
-    `${GAMMA}/markets?limit=${limit * 3}&active=true&closed=false&order=volume&ascending=false`
+    `${GAMMA}/markets?limit=${limit * 4}&active=true&closed=false&order=volume&ascending=false`
   );
 
   const markets: PolyMarket[] = [];

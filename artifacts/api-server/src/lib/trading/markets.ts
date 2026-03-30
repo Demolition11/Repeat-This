@@ -79,8 +79,8 @@ export function tickMarkets(): void {
 export async function initLiveMarkets(): Promise<number> {
   try {
     logger.info("Fetching real Polymarket markets...");
-    // Fetch 48 candidates so we can filter for price-range 0.10-0.90
-    const candidates = await fetchTopMarkets(48);
+    // Fetch 100 candidates so we can filter for price-range 0.08-0.92
+    const candidates = await fetchTopMarkets(100);
 
     if (candidates.length === 0) {
       logger.warn("No Polymarket markets returned — staying in simulation mode");
@@ -99,7 +99,7 @@ export async function initLiveMarkets(): Promise<number> {
       } catch {
         // skip markets with no order book
       }
-      if (priced.length >= 12) break;
+      if (priced.length >= 24) break;
     }
 
     if (priced.length === 0) {
