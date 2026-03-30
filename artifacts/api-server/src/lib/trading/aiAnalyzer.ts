@@ -74,16 +74,20 @@ export async function analyzeMarket(market: Market): Promise<AIDecision> {
   const realSpread = hasLiveData ? market.liveAsk! - market.liveBid! : null;
   const liveDataSection = hasLiveData
     ? `\nREAL ORDER BOOK (live from Polymarket CLOB):
-Best bid: ${market.liveBid!.toFixed(3)} | Best ask: ${market.liveAsk!.toFixed(3)} | Real spread: ${(realSpread! * 100).toFixed(1)}¢
+Best bid: ${market.liveBid!.toFixed(3)} | Best ask: ${market.liveAsk!.toFixed(3)} | Spread: ${(realSpread! * 100).toFixed(1)}¢
 
-CRITICAL FILL RULES (paper trading with realistic mechanics):
+FILL & PROFITABILITY RULES:
 - Orders only fill when market price CROSSES your order price.
-- To get filled you must post INSIDE the real spread:
-    Your bid must be ≥ ${market.liveBid!.toFixed(3)} (at or above best bid to compete)
-    Your ask must be ≤ ${market.liveAsk!.toFixed(3)} (at or below best ask to compete)
-- Polymarket charges 2% fee per fill. You need spread ≥ 4¢ just to break even.
-- If real spread ≤ 4¢ (${(realSpread! * 100).toFixed(1)}¢): SKIP — not worth it after fees.`
-    : `\nNO LIVE ORDER BOOK: Use midpoint ±3¢ as bid/ask. Need spread ≥4¢ after 2% fees.`;
+- Your bid must be ≥ ${market.liveBid!.toFixed(3)}  (inside real spread)
+- Your ask must be ≤ ${market.liveAsk!.toFixed(3)}  (inside real spread)
+- PROFIT MATH (must understand this):
+    → Fee = 2% per fill on BOTH sides = 4% round-trip cost minimum
+    → Adverse selection (30% chance informed trader hits us) = ~2% expected loss
+    → Total break-even spread: ≥ 6¢
+    → Target PROFITABLE spread: ≥ 8–10¢ (wider = fewer fills but each one earns)
+- SKIP if real spread ≤ 6¢ (${(realSpread! * 100).toFixed(1)}¢) — guaranteed loss after fees.
+- SKIP if real spread ≤ 6¢: real spread is only ${(realSpread! * 100).toFixed(1)}¢${realSpread! <= 0.06 ? " → SKIP THIS MARKET" : " → OK to trade"}`
+    : `\nNO LIVE ORDER BOOK: Use midpoint ±5¢ as bid/ask. Skip if simulated spread < 6¢.`;
 
   // All prices as proportions 0.00-1.00 (NOT cents) for clarity
   const prompt = `You are an automated market maker on a prediction market (like Polymarket).
@@ -107,22 +111,27 @@ ${marketHistory}
 
 Decide whether to post market-making bid+ask orders.
 
-POST_ORDERS when:
+POST_ORDERS when ALL are true:
 - Price is between 0.10 and 0.90 (not near resolution)
-- Real spread is > 4¢ (enough margin after 2% fee per side)
-- Your bid/ask fits INSIDE the real CLOB spread (otherwise orders won't fill)
-- Volatility suggests price will cross your orders
+- Real spread > 6¢ (≥ 6¢ minimum to cover fees + adverse selection)
+- You can fit a ≥ 8¢ wide bid/ask inside the real CLOB spread
+- Your bid is ≥ real best bid, your ask is ≤ real best ask
 
-SKIP when:
-- Price is near 0 or 1 (near resolution)
-- Real spread ≤ 4¢ (not profitable after fees)
-- Very low volume — orders won't get hit
-- Recent trading history shows consistent losses on this market
+SKIP when ANY is true:
+- Price < 0.10 or > 0.90 (near resolution — directional risk too high)
+- Real spread ≤ 6¢ — guaranteed loss after 4% round-trip fees + adverse selection
+- Cannot fit 8¢ spread inside the real spread
+- Trading history on this market is consistently losing
 
-KEY: Your orders only fill when the market price CROSSES them.
-Post bid close to (but ≥) the real best bid, ask close to (but ≤) the real best ask.
-Tighter spread = more fills but less profit per fill. 
-Wider spread = fewer fills but more profit when filled.
+SPREAD SIZING GUIDE:
+- Bad (≤6¢): You lose money after fees. Always SKIP.
+- OK (6–8¢): Breakeven territory. Thin margins.  
+- Good (8–12¢): Target zone. Post orders here.
+- Excellent (>12¢): Wide market — post aggressively, size up.
+
+KEY: Place your bid CLOSE to (but at or above) the real best bid.
+Place your ask CLOSE to (but at or below) the real best ask.
+This ensures price will cross your orders when it moves through the spread.
 
 Respond ONLY with valid JSON (no markdown, no code blocks):
 {

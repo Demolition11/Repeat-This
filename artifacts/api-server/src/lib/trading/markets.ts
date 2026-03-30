@@ -86,7 +86,9 @@ export function tickMarkets(): void {
  * More volatile markets = more price crossings = more fills in the realistic simulator.
  */
 export async function initLiveMarkets(): Promise<number> {
-  const TARGET_MARKETS = 24;
+  // 10 markets = concentrated focus on the best opportunities only.
+  // Fewer markets → less adverse selection dilution, better Claude focus per market.
+  const TARGET_MARKETS = 10;
 
   try {
     logger.info("Fetching real Polymarket markets (volatility-ranked, crypto-boosted)...");

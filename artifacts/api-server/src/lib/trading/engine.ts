@@ -249,6 +249,25 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
 async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): Promise<void> {
   if (!botState.running) return;
   try {
+    // ── Pre-filter: skip Claude call if spread is too narrow to be profitable ──
+    // Required: spread > 6¢ to cover 4% round-trip fee + ~2% adverse selection cost.
+    // This saves Claude API tokens and avoids guaranteed-losing trades.
+    const preSpread =
+      market.liveAsk !== undefined && market.liveBid !== undefined
+        ? market.liveAsk - market.liveBid
+        : null;
+
+    if (preSpread !== null && preSpread <= 0.06) {
+      await addLog(
+        "INFO",
+        `Pre-filter SKIP ${market.question.slice(0, 40)}: spread ${(preSpread * 100).toFixed(1)}¢ ≤ 6¢ (unprofitable after fees)`,
+        null
+      );
+      // Retry sooner — spread may widen in 10s
+      setTimeout(() => scheduleMarketReanalysis(market.id), 10_000);
+      return;
+    }
+
     botState.claudeCallsTotal += 1;
     const decision = await analyzeMarket(market);
     botState.totalTokensUsed += decision.tokensUsed;
@@ -259,6 +278,18 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
       decision.ask !== null &&
       decision.size !== null
     ) {
+      // ── Post-validation: enforce minimum spread even if Claude ignored it ──
+      const chosenSpread = decision.ask - decision.bid;
+      if (chosenSpread < 0.06) {
+        await addLog(
+          "WARN",
+          `Claude chose spread ${(chosenSpread * 100).toFixed(1)}¢ < 6¢ minimum — overriding to SKIP`,
+          `bid=${decision.bid.toFixed(3)} ask=${decision.ask.toFixed(3)}`
+        );
+        setTimeout(() => scheduleMarketReanalysis(market.id), MIN_REANALYZE_MS + 500);
+        return;
+      }
+
       // Scale order size to 1.5% of current balance (Kelly-like risk management)
       // This ensures small accounts ($100) never over-commit on a single trade
       const riskPerTrade = botState.balance * 0.015;
