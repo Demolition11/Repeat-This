@@ -216,12 +216,18 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
       decision.ask !== null &&
       decision.size !== null
     ) {
+      // Scale order size to 1.5% of current balance (Kelly-like risk management)
+      // This ensures small accounts ($100) never over-commit on a single trade
+      const riskPerTrade = botState.balance * 0.015;
+      const maxSizeByBalance = Math.max(1, Math.floor(riskPerTrade / decision.bid));
+      const scaledSize = Math.min(decision.size, maxSizeByBalance);
+
       pendingOrders.push({
         marketId: market.id,
         side: "BID",
         outcome: "YES",
         price: decision.bid,
-        size: decision.size,
+        size: scaledSize,
         placedAt: Date.now(),
       });
       pendingOrders.push({
@@ -229,14 +235,14 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
         side: "ASK",
         outcome: "YES",
         price: decision.ask,
-        size: decision.size,
+        size: scaledSize,
         placedAt: Date.now(),
       });
 
       await addLog(
         "INFO",
-        `Orders placed: BID ${(decision.bid * 100).toFixed(1)}¢ / ASK ${(decision.ask * 100).toFixed(1)}¢ × ${decision.size} shares`,
-        `Spread: ${((decision.ask - decision.bid) * 100).toFixed(1)}¢`
+        `Orders placed: BID ${(decision.bid * 100).toFixed(1)}¢ / ASK ${(decision.ask * 100).toFixed(1)}¢ × ${scaledSize} shares (~$${(decision.bid * scaledSize).toFixed(2)})`,
+        `Spread: ${((decision.ask - decision.bid) * 100).toFixed(1)}¢ | Risk: ${(riskPerTrade).toFixed(2)}$`
       );
     }
 
@@ -279,9 +285,13 @@ async function runAIAnalysisContinuous(): Promise<void> {
       logger.error({ err }, "AI analysis cycle error");
     }
 
-    // Short pause between cycles to avoid hammering the API
+    // 5-minute pause between cycles — enough for prediction market MM, prevents API overload
+    // Over 24h: 288 cycles × 12 markets = 3,456 Claude calls
     if (botState.running) {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const CYCLE_PAUSE_MS = 5 * 60 * 1000; // 5 minutes
+      const nextCycleAt = Date.now() + CYCLE_PAUSE_MS;
+      await addLog("INFO", `⏳ Next AI cycle in 5 min — fills & price ticks continue`, `Next at: ${new Date(nextCycleAt).toLocaleTimeString()}`);
+      await new Promise((resolve) => setTimeout(resolve, CYCLE_PAUSE_MS));
     }
   }
 }

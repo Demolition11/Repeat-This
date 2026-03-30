@@ -22,6 +22,25 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
+// Hook: session uptime timer
+function useSessionTimer(startedAt: string | null | undefined, isRunning: boolean) {
+  const [elapsed, setElapsed] = useState("00:00:00");
+  useEffect(() => {
+    if (!isRunning || !startedAt) { setElapsed("00:00:00"); return; }
+    const update = () => {
+      const diff = Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000);
+      const h = Math.floor(diff / 3600).toString().padStart(2, "0");
+      const m = Math.floor((diff % 3600) / 60).toString().padStart(2, "0");
+      const s = (diff % 60).toString().padStart(2, "0");
+      setElapsed(`${h}:${m}:${s}`);
+    };
+    update();
+    const t = setInterval(update, 1000);
+    return () => clearInterval(t);
+  }, [startedAt, isRunning]);
+  return elapsed;
+}
+
 // Component for the simulated terminal log feed
 function LogFeed() {
   const { data: logs = [] } = useGetBotLogs({ limit: 100 }, { query: { refetchInterval: 5000 } });
@@ -155,6 +174,7 @@ export default function Dashboard() {
   const pnlHistory = usePnlHistory(status?.pnl);
 
   const isRunning = status?.running || false;
+  const sessionTimer = useSessionTimer(status?.startedAt, isRunning);
 
   return (
     <div className="h-screen w-screen bg-background text-foreground font-mono flex flex-col crt selection:bg-primary selection:text-black">
@@ -184,6 +204,12 @@ export default function Dashboard() {
         </div>
 
         <div className="flex items-center gap-4">
+          {isRunning && (
+            <div className="hidden md:flex flex-col items-end mr-2">
+              <span className="text-[10px] text-muted-foreground uppercase">Session Time</span>
+              <span className="font-bold text-sm leading-none text-info text-glow-cyan tracking-widest">{sessionTimer}</span>
+            </div>
+          )}
           <div className="hidden sm:flex flex-col items-end mr-4">
             <span className="text-[10px] text-muted-foreground uppercase">Session P&L</span>
             <span className={cn("font-bold text-lg leading-none", (status?.pnl ?? 0) >= 0 ? "text-primary text-glow" : "text-destructive text-glow-red")}>
