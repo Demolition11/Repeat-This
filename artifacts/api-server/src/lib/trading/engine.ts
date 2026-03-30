@@ -269,8 +269,16 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
       action: decision.action,
       confidence: decision.confidence,
     });
+
+    // If Claude SKIPped, no orders were placed → fill-check will never trigger
+    // re-analysis for this market. Schedule it explicitly after the cooldown.
+    if (decision.action === "SKIP") {
+      setTimeout(() => scheduleMarketReanalysis(market.id), MIN_REANALYZE_MS + 500);
+    }
   } catch (err) {
     logger.error({ err, marketId: market.id }, "Market analysis error");
+    // On error, retry after cooldown so the market doesn't stay dead
+    setTimeout(() => scheduleMarketReanalysis(market.id), MIN_REANALYZE_MS + 500);
   }
 }
 
