@@ -115,12 +115,39 @@ Respond ONLY with valid JSON (no markdown, no code blocks):
   "confidence": <float 0.0-1.0>
 }`;
 
+  const SKIP_RESULT: AIDecision = {
+    action: "SKIP",
+    reasoning: "AI analysis error",
+    bid: null,
+    ask: null,
+    size: null,
+    confidence: 0,
+    tokensUsed: 0,
+  };
+
   try {
-    const message = await anthropic.messages.create({
-      model: "claude-sonnet-4-6",
-      max_tokens: 8192,
-      messages: [{ role: "user", content: prompt }],
-    });
+    // Retry up to 3 times with backoff for transient errors (404, 529, etc.)
+    let lastError: unknown;
+    let message: Awaited<ReturnType<typeof anthropic.messages.create>> | null = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        message = await anthropic.messages.create({
+          model: "claude-sonnet-4-6",
+          max_tokens: 8192,
+          messages: [{ role: "user", content: prompt }],
+        });
+        break;
+      } catch (err: unknown) {
+        lastError = err;
+        const status = (err as { status?: number })?.status;
+        if (attempt < 3 && (status === 404 || status === 429 || status === 529)) {
+          await new Promise(r => setTimeout(r, attempt * 2000));
+        } else {
+          throw err;
+        }
+      }
+    }
+    if (!message) throw lastError;
 
     const tokensUsed = (message.usage?.input_tokens ?? 0) + (message.usage?.output_tokens ?? 0);
 
