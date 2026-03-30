@@ -16,7 +16,7 @@ import type { SimulationResult, RealBacktestResult } from "@workspace/api-client
 import { useQueryClient } from "@tanstack/react-query";
 import { AreaChart, Area, ResponsiveContainer, YAxis, Tooltip, XAxis } from "recharts";
 import { format } from "date-fns";
-import { Activity, Power, Square, Terminal, Cpu, Target, Database, BarChart2, Zap, X, RotateCcw } from "lucide-react";
+import { Activity, Power, Square, Terminal, Cpu, Target, Database, BarChart2, Zap, X, RotateCcw, Globe, Radio } from "lucide-react";
 import { useTradingWebSocket } from "@/hooks/use-trading-ws";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -153,6 +153,34 @@ export default function Dashboard() {
     mutation: { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() }) }
   });
 
+  const [liveMode, setLiveMode] = useState(false);
+  const [isTogglingMode, setIsTogglingMode] = useState(false);
+  const [liveMarketsCount, setLiveMarketsCount] = useState(0);
+
+  const toggleLiveMode = async () => {
+    if (status?.running) return;
+    setIsTogglingMode(true);
+    try {
+      if (liveMode) {
+        await fetch("/api/bot/mode/sim", { method: "POST" });
+        setLiveMode(false);
+        setLiveMarketsCount(0);
+      } else {
+        const res = await fetch("/api/bot/mode/live", { method: "POST" });
+        const data = await res.json() as { success: boolean; marketsLoaded?: number; error?: string };
+        if (data.success) {
+          setLiveMode(true);
+          setLiveMarketsCount(data.marketsLoaded ?? 0);
+          queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() });
+        } else {
+          alert(`Failed to enable live mode: ${data.error}`);
+        }
+      }
+    } finally {
+      setIsTogglingMode(false);
+    }
+  };
+
   const [isResetting, setIsResetting] = useState(false);
   const resetBot = async (balance = 100) => {
     setIsResetting(true);
@@ -231,6 +259,31 @@ export default function Dashboard() {
               {(status?.pnl ?? 0) >= 0 ? '+' : ''}${(status?.pnl ?? 0).toFixed(2)}
             </span>
           </div>
+
+          {!isRunning && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleLiveMode}
+              disabled={isTogglingMode || isRunning}
+              className={cn(
+                "font-bold gap-2 text-xs",
+                liveMode
+                  ? "border-cyan-400 text-cyan-300 hover:bg-cyan-500/10 animate-pulse"
+                  : "border-border text-muted-foreground hover:text-foreground"
+              )}
+              title={liveMode ? `LIVE: ${liveMarketsCount} real markets — click to switch to simulation` : "Switch to real Polymarket data (paper trading)"}
+            >
+              {isTogglingMode ? (
+                <Radio className="w-3 h-3 animate-spin" />
+              ) : liveMode ? (
+                <Globe className="w-3 h-3" />
+              ) : (
+                <Radio className="w-3 h-3" />
+              )}
+              {isTogglingMode ? "LOADING..." : liveMode ? `LIVE [${liveMarketsCount}]` : "SIM MODE"}
+            </Button>
+          )}
 
           {!isRunning && (
             <div className="hidden sm:flex items-center gap-2">

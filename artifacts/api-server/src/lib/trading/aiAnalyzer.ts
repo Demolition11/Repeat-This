@@ -70,6 +70,13 @@ export async function analyzeMarket(market: Market): Promise<AIDecision> {
 
   const marketHistory = await getMarketHistory(market.id);
 
+  const hasLiveData = market.liveBid !== undefined && market.liveAsk !== undefined;
+  const liveDataSection = hasLiveData
+    ? `\nREAL ORDER BOOK (live from Polymarket CLOB):
+Best bid: ${market.liveBid!.toFixed(3)} | Best ask: ${market.liveAsk!.toFixed(3)} | Real spread: ${((market.liveAsk! - market.liveBid!) * 100).toFixed(1)}¢
+Place your bid slightly below best bid and ask slightly above best ask to stay competitive.`
+    : "";
+
   // All prices as proportions 0.00-1.00 (NOT cents) for clarity
   const prompt = `You are an automated market maker on a prediction market (like Polymarket).
 Your goal is to earn profit by posting bid and ask orders and capturing the spread.
@@ -85,7 +92,7 @@ Current NO price: ${market.noPrice.toFixed(3)}
 Liquidity: $${(market.liquidity / 1000).toFixed(0)}k
 Price trend (last 10 ticks): ${recentPrices.map(p => p.toFixed(3)).join(" → ")}
 Price change: ${priceChange > 0 ? "+" : ""}${priceChange.toFixed(4)}
-Volatility: ${volatility.toFixed(5)}
+Volatility: ${volatility.toFixed(5)}${liveDataSection}
 
 ${marketHistory}
 

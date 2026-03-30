@@ -7,7 +7,7 @@ import {
   marketAnalysisTable,
 } from "@workspace/db";
 import { desc } from "drizzle-orm";
-import { startBot, stopBot, getStatus, resetBalance } from "../lib/trading/engine.js";
+import { startBot, stopBot, getStatus, resetBalance, enableLiveMode, disableLiveMode, getLiveMode } from "../lib/trading/engine.js";
 import { getMarkets } from "../lib/trading/markets.js";
 import { runFastSimulation } from "../lib/trading/simulator.js";
 import { runRealBacktest } from "../lib/polymarket/backtester.js";
@@ -52,13 +52,13 @@ router.post("/bot/reset", async (req, res) => {
 router.get("/bot/markets", (_req, res) => {
   const markets = getMarkets().map((m) => ({
     id: m.id,
-    question: m.question,
-    category: m.category,
-    yesPrice: m.yesPrice,
-    noPrice: m.noPrice,
-    volume: m.volume,
-    liquidity: m.liquidity,
-    endDate: m.endDate,
+    question: m.question ?? "Unknown",
+    category: m.category ?? "General",
+    yesPrice: typeof m.yesPrice === "number" && isFinite(m.yesPrice) ? m.yesPrice : 0.5,
+    noPrice: typeof m.noPrice === "number" && isFinite(m.noPrice) ? m.noPrice : 0.5,
+    volume: typeof m.volume === "number" ? m.volume : 0,
+    liquidity: typeof m.liquidity === "number" ? m.liquidity : 0,
+    endDate: m.endDate ?? "",
     priceHistory: m.priceHistory.slice(-30),
   }));
   res.json(GetMarketsResponse.parse(markets));
@@ -129,6 +129,20 @@ router.get("/bot/analysis", async (_req, res) => {
       }))
     )
   );
+});
+
+router.get("/bot/mode", (_req, res) => {
+  res.json({ live: getLiveMode() });
+});
+
+router.post("/bot/mode/live", async (_req, res) => {
+  const result = await enableLiveMode();
+  res.json(result);
+});
+
+router.post("/bot/mode/sim", async (_req, res) => {
+  await disableLiveMode();
+  res.json({ success: true, message: "Switched to simulation mode" });
 });
 
 router.post("/bot/simulate", async (req, res) => {

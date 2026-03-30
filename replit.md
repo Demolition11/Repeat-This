@@ -2,7 +2,17 @@
 
 ## Overview
 
-pnpm workspace monorepo using TypeScript. Each package manages its own dependencies.
+pnpm workspace monorepo using TypeScript — Polymarket paper trading bot with Claude AI.
+
+### Trading Bot Features
+- **Live mode**: Fetches real Polymarket markets (CLOB + Gamma APIs), filters for 8-92% price range
+- **Sim mode**: 12 simulated markets with random drift
+- **AI**: Claude claude-sonnet-4-6 analyzes each market, returns BID/ASK/SKIP decisions
+- **Kill switch**: stops at 80% of session start balance
+- **Position sizing**: 1.5% of balance per trade
+- **Dashboard**: Cyberpunk terminal UI at `/trading-dashboard`
+- **Live/SIM toggle**: POST /api/bot/mode/live and /api/bot/mode/sim
+- **Market filter**: `initLiveMarkets()` fetches 48 candidates, filters for 0.08-0.92 midpoint
 
 ## Stack
 

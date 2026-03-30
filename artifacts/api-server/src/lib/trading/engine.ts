@@ -6,7 +6,7 @@ import {
   botLogsTable,
 } from "@workspace/db";
 import { eq } from "drizzle-orm";
-import { tickMarkets, getMarkets, getMarket } from "./markets.js";
+import { tickMarkets, getMarkets, getMarket, initLiveMarkets, syncLivePrices, isLiveMode, restoreSimMarkets } from "./markets.js";
 import { analyzeMarket } from "./aiAnalyzer.js";
 import { batchProcess } from "@workspace/integrations-anthropic-ai/batch";
 import { addLog } from "./logger.js";
@@ -462,9 +462,13 @@ export async function startBot(): Promise<void> {
     broadcast("status", getStatus());
   }, SESSION_DURATION_MS);
 
-  // Market price tick every 1s
+  // Market price tick every 1s (sim) or 30s sync + 1s broadcast (live)
   marketTickInterval = setInterval(() => {
-    tickMarkets();
+    if (isLiveMode()) {
+      syncLivePrices().catch((err) => logger.error({ err }, "Live price sync error"));
+    } else {
+      tickMarkets();
+    }
     broadcast("markets", getMarkets().map((m) => ({
       id: m.id,
       yesPrice: m.yesPrice,
@@ -514,6 +518,37 @@ export async function resetBalance(newBalance: number = 100): Promise<void> {
   await saveBotState();
   await addLog("INFO", `💰 Balance reset to $${newBalance.toFixed(2)} — ready for new session`, null);
   broadcast("status", getStatus());
+}
+
+/** Switch to live Polymarket data mode */
+export async function enableLiveMode(): Promise<{ success: boolean; marketsLoaded: number; error?: string }> {
+  if (botState.running) {
+    return { success: false, marketsLoaded: 0, error: "Stop the bot before switching modes" };
+  }
+  try {
+    const count = await initLiveMarkets();
+    if (count === 0) {
+      return { success: false, marketsLoaded: 0, error: "Could not fetch markets from Polymarket" };
+    }
+    await addLog("INFO", `🌐 LIVE MODE enabled — ${count} real Polymarket markets loaded. Paper trading with real prices.`, null);
+    broadcast("mode", { live: true, marketsLoaded: count });
+    return { success: true, marketsLoaded: count };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Unknown error";
+    return { success: false, marketsLoaded: 0, error: msg };
+  }
+}
+
+/** Switch back to simulation mode */
+export async function disableLiveMode(): Promise<void> {
+  if (botState.running) return;
+  restoreSimMarkets();
+  await addLog("INFO", "🎮 SIMULATION MODE restored — using synthetic markets", null);
+  broadcast("mode", { live: false, marketsLoaded: 12 });
+}
+
+export function getLiveMode(): boolean {
+  return isLiveMode();
 }
 
 // Initialize on import
