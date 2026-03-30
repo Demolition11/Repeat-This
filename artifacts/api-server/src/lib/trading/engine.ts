@@ -62,6 +62,61 @@ const marketAnalyzing = new Set<string>();          // markets currently being a
 const marketLastAnalyzed = new Map<string, number>(); // marketId → last analysis timestamp
 const MIN_REANALYZE_MS = 15_000;                    // min 15s cooldown per market between Claude calls
 
+// ── Improvement 1: Per-market consecutive-loss tracking ───────────────────────
+// After 3 consecutive losses on the same market → pause it for 5 min.
+// Protects against repeatedly losing on a market where our edge is gone.
+const marketConsecutiveLosses = new Map<string, number>(); // marketId → consecutive loss count
+const marketPausedUntil = new Map<string, number>();       // marketId → timestamp when pause ends
+const PAUSE_ON_CONSECUTIVE_LOSSES = 3;
+const PAUSE_DURATION_MS = 5 * 60 * 1000;                  // 5 minute cool-off
+
+function isMarketPaused(marketId: string): boolean {
+  const pausedUntil = marketPausedUntil.get(marketId);
+  if (!pausedUntil) return false;
+  if (Date.now() < pausedUntil) return true;
+  // Pause expired — reset
+  marketPausedUntil.delete(marketId);
+  marketConsecutiveLosses.delete(marketId);
+  return false;
+}
+
+function recordMarketFillResult(marketId: string, pnl: number): void {
+  if (pnl > 0) {
+    // Win → reset streak
+    marketConsecutiveLosses.delete(marketId);
+  } else {
+    // Loss → increment streak
+    const streak = (marketConsecutiveLosses.get(marketId) ?? 0) + 1;
+    marketConsecutiveLosses.set(marketId, streak);
+    if (streak >= PAUSE_ON_CONSECUTIVE_LOSSES) {
+      const until = Date.now() + PAUSE_DURATION_MS;
+      marketPausedUntil.set(marketId, until);
+      addLog(
+        "WARN",
+        `Market paused 5 min after ${streak} consecutive losses: ${marketId.slice(0, 36)}`,
+        null
+      ).catch(() => {});
+    }
+  }
+}
+
+// ── Improvement 2: Momentum direction from recent price ticks ─────────────────
+// Returns "up" | "down" | "sideways" based on the last 5 price changes.
+// Used to remove the "poisoned" order side from our pending orders.
+//   Uptrend   → informed buyers likely driving price → avoid ASK (would sell too cheap to them)
+//   Downtrend → informed sellers likely driving price → avoid BID (would buy too dear from them)
+//   Sideways  → no strong informed flow → post both sides (classic market making)
+const MOMENTUM_THRESHOLD = 0.012; // 1.2¢ net drift over last 5 ticks to qualify as trend
+
+function marketMomentum(priceHistory: number[]): "up" | "down" | "sideways" {
+  const recent = priceHistory.slice(-6);
+  if (recent.length < 4) return "sideways";
+  const drift = recent[recent.length - 1] - recent[0];
+  if (drift > MOMENTUM_THRESHOLD) return "up";
+  if (drift < -MOMENTUM_THRESHOLD) return "down";
+  return "sideways";
+}
+
 async function initBotState(): Promise<void> {
   try {
     const rows = await db.select().from(botStateTable).limit(1);
@@ -227,10 +282,15 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
     });
   }
 
+  // Update consecutive-loss tracker for this market
+  recordMarketFillResult(order.marketId, pnl);
+
   const pnlStr = pnl >= 0 ? `+$${pnl.toFixed(2)}` : `-$${Math.abs(pnl).toFixed(2)}`;
+  const streak = marketConsecutiveLosses.get(order.marketId) ?? 0;
+  const streakNote = streak >= 2 ? ` ⚠️ loss streak: ${streak}` : "";
   await addLog(
     "TRADE",
-    `${order.side === "BID" ? "BUY" : "SELL"} ${order.size} ${order.outcome} @ ${(order.price * 100).toFixed(1)}¢ — ${market.question.slice(0, 40)}... ${pnlStr}`,
+    `${order.side === "BID" ? "BUY" : "SELL"} ${order.size} ${order.outcome} @ ${(order.price * 100).toFixed(1)}¢ — ${market.question.slice(0, 40)}... ${pnlStr}${streakNote}`,
     null
   );
 
@@ -249,6 +309,14 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
 async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): Promise<void> {
   if (!botState.running) return;
   try {
+    // ── Improvement 1: Skip paused markets (3 consecutive losses → 5 min pause) ──
+    if (isMarketPaused(market.id)) {
+      const resumeIn = Math.ceil(((marketPausedUntil.get(market.id) ?? 0) - Date.now()) / 1000);
+      await addLog("INFO", `Market paused, skipping (${resumeIn}s left): ${market.question.slice(0, 45)}`, null);
+      setTimeout(() => scheduleMarketReanalysis(market.id), 30_000);
+      return;
+    }
+
     // ── Pre-filter: skip Claude call if spread is too narrow to be profitable ──
     // Required: spread > 6¢ to cover 4% round-trip fee + ~2% adverse selection cost.
     // This saves Claude API tokens and avoids guaranteed-losing trades.
@@ -267,6 +335,13 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
       setTimeout(() => scheduleMarketReanalysis(market.id), 10_000);
       return;
     }
+
+    // ── Improvement 2: Determine momentum before calling Claude ───────────────
+    // Informed-trader adverse selection is directional — remove the "poisoned" order side.
+    //   Uptrend   → informed buyers driving price → skip ASK (don't sell cheap to them)
+    //   Downtrend → informed sellers driving price → skip BID (don't buy dear from them)
+    //   Sideways  → no strong flow → post both sides
+    const momentum = marketMomentum(market.priceHistory ?? []);
 
     botState.claudeCallsTotal += 1;
     const decision = await analyzeMarket(market);
@@ -290,32 +365,51 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
         return;
       }
 
-      // Scale order size to 1.5% of current balance (Kelly-like risk management)
-      // This ensures small accounts ($100) never over-commit on a single trade
-      const riskPerTrade = botState.balance * 0.015;
+      // ── Improvement 3: Confidence-scaled position sizing ──────────────────
+      // Risk budget scales with Claude's confidence: 0.7% (low) → 2.5% (high).
+      // This concentrates capital where the model is most certain.
+      const confidence = decision.confidence ?? 0.5;
+      let riskFraction: number;
+      if (confidence >= 0.85)      riskFraction = 0.025; // high confidence → 2.5%
+      else if (confidence >= 0.70) riskFraction = 0.018; // medium-high     → 1.8%
+      else if (confidence >= 0.55) riskFraction = 0.012; // medium          → 1.2%
+      else                          riskFraction = 0.007; // low             → 0.7%
+
+      const riskPerTrade = botState.balance * riskFraction;
       const maxSizeByBalance = Math.max(1, Math.floor(riskPerTrade / decision.bid));
       const scaledSize = Math.min(decision.size, maxSizeByBalance);
 
-      pendingOrders.push({
-        marketId: market.id,
-        side: "BID",
-        outcome: "YES",
-        price: decision.bid,
-        size: scaledSize,
-        placedAt: Date.now(),
-      });
-      pendingOrders.push({
-        marketId: market.id,
-        side: "ASK",
-        outcome: "YES",
-        price: decision.ask,
-        size: scaledSize,
-        placedAt: Date.now(),
-      });
+      // ── Momentum filter: only post safe side ─────────────────────────────
+      const placeBid = momentum !== "down";  // skip BID in downtrend (informed sellers)
+      const placeAsk = momentum !== "up";    // skip ASK in uptrend  (informed buyers)
 
+      if (placeBid) {
+        pendingOrders.push({
+          marketId: market.id,
+          side: "BID",
+          outcome: "YES",
+          price: decision.bid,
+          size: scaledSize,
+          placedAt: Date.now(),
+        });
+      }
+      if (placeAsk) {
+        pendingOrders.push({
+          marketId: market.id,
+          side: "ASK",
+          outcome: "YES",
+          price: decision.ask,
+          size: scaledSize,
+          placedAt: Date.now(),
+        });
+      }
+
+      const sideNote = momentum === "sideways" ? "BID+ASK"
+        : momentum === "up" ? "BID only (↑ trend)"
+        : "ASK only (↓ trend)";
       await addLog(
         "INFO",
-        `Orders placed: BID ${(decision.bid * 100).toFixed(1)}¢ / ASK ${(decision.ask * 100).toFixed(1)}¢ × ${scaledSize} shares (~$${(decision.bid * scaledSize).toFixed(2)})`,
+        `Orders: ${sideNote} @ ${(decision.bid * 100).toFixed(1)}¢/${(decision.ask * 100).toFixed(1)}¢ × ${scaledSize}sh (conf=${confidence.toFixed(2)}, risk=${(riskFraction * 100).toFixed(1)}%)`,
         `Spread: ${((decision.ask - decision.bid) * 100).toFixed(1)}¢ | Tokens: ${botState.totalTokensUsed.toLocaleString()} total`
       );
     }
