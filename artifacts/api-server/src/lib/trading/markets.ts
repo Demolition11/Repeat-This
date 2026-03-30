@@ -1,4 +1,4 @@
-import { fetchTopMarkets, fetchOrderBook, fetchVolatility } from "../polymarket/client.js";
+import { fetchTopMarkets, fetchOrderBook, fetchVolatility, searchMarkets } from "../polymarket/client.js";
 import { logger } from "../logger.js";
 
 export interface Market {
@@ -89,8 +89,24 @@ export async function initLiveMarkets(): Promise<number> {
   const TARGET_MARKETS = 24;
 
   try {
-    logger.info("Fetching real Polymarket markets (volatility-ranked)...");
-    const candidates = await fetchTopMarkets(100);
+    logger.info("Fetching real Polymarket markets (volatility-ranked, crypto-boosted)...");
+
+    // ── Candidate pool: top-by-volume + targeted crypto search in parallel ─────
+    const [topMarkets, btcMarkets, ethMarkets] = await Promise.all([
+      fetchTopMarkets(100),
+      searchMarkets("bitcoin", 30),
+      searchMarkets("ethereum", 20),
+    ]);
+
+    // Deduplicate by conditionId — crypto search results take precedence
+    const seenIds = new Set<string>();
+    const candidates = [...btcMarkets, ...ethMarkets, ...topMarkets].filter((m) => {
+      if (seenIds.has(m.conditionId)) return false;
+      seenIds.add(m.conditionId);
+      return true;
+    });
+
+    logger.info({ total: candidates.length, btc: btcMarkets.length, eth: ethMarkets.length }, "Candidate pool built");
 
     if (candidates.length === 0) {
       logger.warn("No Polymarket markets returned — staying in simulation mode");
@@ -119,9 +135,11 @@ export async function initLiveMarkets(): Promise<number> {
     logger.info({ inRange: inRange.length }, "Phase 1 complete — fetching volatility");
 
     // ── Phase 2: parallel volatility fetch ────────────────────────────────────
+    // Pass the real bid-ask spread as fallback for new markets with no price history
     const withVol = await Promise.all(
       inRange.map(async ({ pm, book, mid }) => {
-        const vol = await fetchVolatility(pm.yesTokenId);
+        const spread = (book.asks[0]?.price ?? mid) - (book.bids[0]?.price ?? mid);
+        const vol = await fetchVolatility(pm.yesTokenId, Math.max(0, spread));
         return { pm, book, mid, vol };
       })
     );

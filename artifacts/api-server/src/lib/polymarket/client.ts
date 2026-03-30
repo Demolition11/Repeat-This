@@ -100,22 +100,77 @@ export async function fetchPriceHistory(
  * Compute realized volatility for a token from its 1-week hourly price history.
  * Returns mean absolute hourly price change (0.00–1.00 scale).
  * Higher = more frequent/larger price swings = better for order crossing.
+ *
+ * Fallback: if history is too short (new market), use bid-ask spread as proxy —
+ * wider real spread → more uncertainty → treat as more volatile.
  */
-export async function fetchVolatility(tokenId: string): Promise<number> {
+export async function fetchVolatility(
+  tokenId: string,
+  fallbackSpread?: number   // real bid-ask spread to use when history is missing
+): Promise<number> {
   try {
     const history = await fetchPriceHistory(tokenId, "1w", 60);
-    if (history.length < 2) return 0;
 
-    let totalAbsChange = 0;
-    let count = 0;
-    for (let i = 1; i < history.length; i++) {
-      totalAbsChange += Math.abs(history[i].p - history[i - 1].p);
-      count++;
+    if (history.length >= 10) {
+      let totalAbsChange = 0;
+      let count = 0;
+      for (let i = 1; i < history.length; i++) {
+        totalAbsChange += Math.abs(history[i].p - history[i - 1].p);
+        count++;
+      }
+      return totalAbsChange / count; // mean absolute hourly change
     }
-    return count > 0 ? totalAbsChange / count : 0; // mean absolute hourly change
-  } catch {
+
+    // Short history (new market) — use spread as volatility proxy.
+    // A 10¢ spread → vol ≈ 0.05 (comparable to a mid-tier historical market).
+    if (fallbackSpread !== undefined && fallbackSpread > 0) {
+      return fallbackSpread * 0.5;
+    }
     return 0;
+  } catch {
+    return fallbackSpread !== undefined ? fallbackSpread * 0.5 : 0;
   }
+}
+
+/**
+ * Search Polymarket for markets matching a keyword (e.g. "bitcoin", "ethereum").
+ * Used to ensure high-interest crypto markets are always in the candidate pool.
+ */
+export async function searchMarkets(keyword: string, limit = 30): Promise<PolyMarket[]> {
+  type GammaMarket = {
+    conditionId: string;
+    question: string;
+    category?: string;
+    volume?: number;
+    liquidity?: number;
+    endDate?: string;
+    clobTokenIds?: string;
+  };
+
+  const data = await fetchJson<GammaMarket[]>(
+    `${GAMMA}/markets?limit=${limit}&active=true&closed=false&order=volume&ascending=false&search=${encodeURIComponent(keyword)}`
+  ).catch(() => [] as GammaMarket[]);
+
+  const markets: PolyMarket[] = [];
+  for (const m of data) {
+    if (!m.clobTokenIds) continue;
+    let tokenIds: string[];
+    try { tokenIds = JSON.parse(m.clobTokenIds); } catch { continue; }
+    if (tokenIds.length < 2) continue;
+    if (!m.liquidity || m.liquidity < 100) continue;
+
+    markets.push({
+      conditionId: m.conditionId,
+      question: m.question ?? "Unknown",
+      category: m.category ?? "Crypto",
+      volume: m.volume ?? 0,
+      liquidity: m.liquidity ?? 0,
+      yesTokenId: tokenIds[0],
+      noTokenId: tokenIds[1],
+      endDate: m.endDate ?? "",
+    });
+  }
+  return markets;
 }
 
 /** Fetch live order book for a token */
