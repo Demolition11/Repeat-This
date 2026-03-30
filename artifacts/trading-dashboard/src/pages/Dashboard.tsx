@@ -16,7 +16,7 @@ import type { SimulationResult, RealBacktestResult } from "@workspace/api-client
 import { useQueryClient } from "@tanstack/react-query";
 import { AreaChart, Area, ResponsiveContainer, YAxis, Tooltip, XAxis } from "recharts";
 import { format } from "date-fns";
-import { Activity, Power, Square, Terminal, Cpu, Target, Database, BarChart2, Zap, X } from "lucide-react";
+import { Activity, Power, Square, Terminal, Cpu, Target, Database, BarChart2, Zap, X, RotateCcw } from "lucide-react";
 import { useTradingWebSocket } from "@/hooks/use-trading-ws";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -152,6 +152,21 @@ export default function Dashboard() {
   const { mutate: stopBot, isPending: isStopping } = useStopBot({
     mutation: { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() }) }
   });
+
+  const [isResetting, setIsResetting] = useState(false);
+  const resetBot = async (balance = 100) => {
+    setIsResetting(true);
+    try {
+      await fetch("/api/bot/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ balance }),
+      });
+      queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() });
+    } finally {
+      setIsResetting(false);
+    }
+  };
   const { mutate: runSimulation, isPending: isSimulating } = useRunSimulation({
     mutation: {
       onSuccess: (data) => {
@@ -264,10 +279,23 @@ export default function Dashboard() {
               HALT
             </Button>
           ) : (
-            <Button variant="cyber" size="sm" onClick={() => startBot()} disabled={isStarting} className="font-bold gap-2">
-              <Power className="w-4 h-4" />
-              INITIALIZE
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => { if (confirm("Reset balance to $100 and clear all stats?")) resetBot(100); }}
+                disabled={isResetting || isStarting}
+                className="font-bold gap-2 border-orange-500/50 text-orange-400 hover:bg-orange-500/10 hover:text-orange-300"
+                title="Reset balance to $100"
+              >
+                <RotateCcw className="w-4 h-4" />
+                {isResetting ? "RESETTING…" : "RESET $100"}
+              </Button>
+              <Button variant="cyber" size="sm" onClick={() => startBot()} disabled={isStarting} className="font-bold gap-2">
+                <Power className="w-4 h-4" />
+                INITIALIZE
+              </Button>
+            </div>
           )}
         </div>
       </header>
