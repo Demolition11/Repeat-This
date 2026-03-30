@@ -80,7 +80,7 @@ async function initBotState(): Promise<void> {
     } else {
       await db.insert(botStateTable).values({
         running: false,
-        balance: 10000,
+        balance: 100,
         totalTrades: 0,
         wins: 0,
         totalPnl: 0,
@@ -495,6 +495,20 @@ export async function stopBot(): Promise<void> {
   await addLog("INFO", "🛑 Trading bot stopped", null);
   broadcast("status", getStatus());
   await saveBotState();
+}
+
+export async function resetBalance(newBalance: number = 100): Promise<void> {
+  if (botState.running) await stopBot();
+  botState.balance = newBalance;
+  botState.totalPnl = 0;
+  botState.totalTrades = 0;
+  botState.wins = 0;
+  botState.totalTokensUsed = 0;
+  botState.claudeCallsTotal = 0;
+  pendingOrders.length = 0;
+  await saveBotState();
+  await addLog("INFO", `💰 Balance reset to $${newBalance.toFixed(2)} — ready for new session`, null);
+  broadcast("status", getStatus());
 }
 
 // Initialize on import

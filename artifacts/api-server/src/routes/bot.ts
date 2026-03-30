@@ -7,7 +7,7 @@ import {
   marketAnalysisTable,
 } from "@workspace/db";
 import { desc } from "drizzle-orm";
-import { startBot, stopBot, getStatus } from "../lib/trading/engine.js";
+import { startBot, stopBot, getStatus, resetBalance } from "../lib/trading/engine.js";
 import { getMarkets } from "../lib/trading/markets.js";
 import { runFastSimulation } from "../lib/trading/simulator.js";
 import { runRealBacktest } from "../lib/polymarket/backtester.js";
@@ -41,6 +41,12 @@ router.post("/bot/start", async (_req, res) => {
 router.post("/bot/stop", async (_req, res) => {
   await stopBot();
   res.json(StopBotResponse.parse({ success: true, message: "Bot stopped" }));
+});
+
+router.post("/bot/reset", async (req, res) => {
+  const balance = Number(req.body?.balance) || 100;
+  await resetBalance(balance);
+  res.json({ success: true, message: `Balance reset to $${balance}` });
 });
 
 router.get("/bot/markets", (_req, res) => {
