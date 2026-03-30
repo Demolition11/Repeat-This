@@ -119,6 +119,44 @@ export const GetBotLogsResponseItem = zod.object({
 export const GetBotLogsResponse = zod.array(GetBotLogsResponseItem);
 
 /**
+ * @summary Run backtest on real Polymarket historical data
+ */
+export const runRealBacktestBodyStartBalanceDefault = 10000;
+
+export const RunRealBacktestBody = zod.object({
+  startBalance: zod.number().default(runRealBacktestBodyStartBalanceDefault),
+});
+
+export const RunRealBacktestResponse = zod.object({
+  markets: zod.array(
+    zod.object({
+      question: zod.string(),
+      category: zod.string(),
+      pricePoints: zod.number(),
+      trades: zod.number(),
+      wins: zod.number(),
+      pnl: zod.number(),
+      startPrice: zod.number(),
+      endPrice: zod.number(),
+      priceHistory: zod.array(zod.number()),
+    }),
+  ),
+  totalTrades: zod.number(),
+  wins: zod.number(),
+  losses: zod.number(),
+  winRate: zod.number(),
+  totalPnl: zod.number(),
+  finalBalance: zod.number(),
+  maxDrawdown: zod.number(),
+  sharpe: zod.number(),
+  bestTrade: zod.number(),
+  worstTrade: zod.number(),
+  durationMs: zod.number(),
+  dataSource: zod.string(),
+  marketsAnalyzed: zod.number(),
+});
+
+/**
  * @summary Run fast paper trading simulation
  */
 export const runSimulationBodyTradesDefault = 1000;

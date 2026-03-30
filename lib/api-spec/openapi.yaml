@@ -129,6 +129,24 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/BotLog"
+  /bot/backtest-real:
+    post:
+      operationId: runRealBacktest
+      tags: [bot]
+      summary: Run backtest on real Polymarket historical data
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RealBacktestRequest"
+      responses:
+        "200":
+          description: Backtest results with per-market breakdown
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RealBacktestResult"
   /bot/simulate:
     post:
       operationId: runSimulation
@@ -364,6 +382,94 @@ components:
         - size
         - confidence
         - timestamp
+    RealBacktestRequest:
+      type: object
+      properties:
+        startBalance:
+          type: number
+          default: 10000
+      required: []
+    BacktestMarketResult:
+      type: object
+      properties:
+        question:
+          type: string
+        category:
+          type: string
+        pricePoints:
+          type: integer
+        trades:
+          type: integer
+        wins:
+          type: integer
+        pnl:
+          type: number
+        startPrice:
+          type: number
+        endPrice:
+          type: number
+        priceHistory:
+          type: array
+          items:
+            type: number
+      required:
+        - question
+        - category
+        - pricePoints
+        - trades
+        - wins
+        - pnl
+        - startPrice
+        - endPrice
+        - priceHistory
+    RealBacktestResult:
+      type: object
+      properties:
+        markets:
+          type: array
+          items:
+            $ref: "#/components/schemas/BacktestMarketResult"
+        totalTrades:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+        winRate:
+          type: number
+        totalPnl:
+          type: number
+        finalBalance:
+          type: number
+        maxDrawdown:
+          type: number
+        sharpe:
+          type: number
+        bestTrade:
+          type: number
+        worstTrade:
+          type: number
+        durationMs:
+          type: integer
+        dataSource:
+          type: string
+        marketsAnalyzed:
+          type: integer
+      required:
+        - markets
+        - totalTrades
+        - wins
+        - losses
+        - winRate
+        - totalPnl
+        - finalBalance
+        - maxDrawdown
+        - sharpe
+        - bestTrade
+        - worstTrade
+        - durationMs
+        - dataSource
+        - marketsAnalyzed
     SimulationRequest:
       type: object
       properties:

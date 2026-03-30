@@ -26,6 +26,8 @@ import type {
   Market,
   MarketAnalysis,
   Position,
+  RealBacktestRequest,
+  RealBacktestResult,
   SimulationRequest,
   SimulationResult,
   Trade,
@@ -688,6 +690,92 @@ export function useGetBotLogs<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * @summary Run backtest on real Polymarket historical data
+ */
+export const getRunRealBacktestUrl = () => {
+  return `/api/bot/backtest-real`;
+};
+
+export const runRealBacktest = async (
+  realBacktestRequest: RealBacktestRequest,
+  options?: RequestInit,
+): Promise<RealBacktestResult> => {
+  return customFetch<RealBacktestResult>(getRunRealBacktestUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(realBacktestRequest),
+  });
+};
+
+export const getRunRealBacktestMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof runRealBacktest>>,
+    TError,
+    { data: BodyType<RealBacktestRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof runRealBacktest>>,
+  TError,
+  { data: BodyType<RealBacktestRequest> },
+  TContext
+> => {
+  const mutationKey = ["runRealBacktest"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof runRealBacktest>>,
+    { data: BodyType<RealBacktestRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return runRealBacktest(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RunRealBacktestMutationResult = NonNullable<
+  Awaited<ReturnType<typeof runRealBacktest>>
+>;
+export type RunRealBacktestMutationBody = BodyType<RealBacktestRequest>;
+export type RunRealBacktestMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Run backtest on real Polymarket historical data
+ */
+export const useRunRealBacktest = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof runRealBacktest>>,
+    TError,
+    { data: BodyType<RealBacktestRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof runRealBacktest>>,
+  TError,
+  { data: BodyType<RealBacktestRequest> },
+  TContext
+> => {
+  return useMutation(getRunRealBacktestMutationOptions(options));
+};
 
 /**
  * @summary Run fast paper trading simulation

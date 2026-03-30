@@ -83,6 +83,39 @@ export interface MarketAnalysis {
   timestamp: string;
 }
 
+export interface RealBacktestRequest {
+  startBalance?: number;
+}
+
+export interface BacktestMarketResult {
+  question: string;
+  category: string;
+  pricePoints: number;
+  trades: number;
+  wins: number;
+  pnl: number;
+  startPrice: number;
+  endPrice: number;
+  priceHistory: number[];
+}
+
+export interface RealBacktestResult {
+  markets: BacktestMarketResult[];
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  totalPnl: number;
+  finalBalance: number;
+  maxDrawdown: number;
+  sharpe: number;
+  bestTrade: number;
+  worstTrade: number;
+  durationMs: number;
+  dataSource: string;
+  marketsAnalyzed: number;
+}
+
 export interface SimulationRequest {
   trades: number;
   startBalance?: number;

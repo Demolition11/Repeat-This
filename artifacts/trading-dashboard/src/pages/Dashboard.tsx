@@ -9,9 +9,10 @@ import {
   useStartBot,
   useStopBot,
   useRunSimulation,
+  useRunRealBacktest,
   getGetBotStatusQueryKey
 } from "@workspace/api-client-react";
-import type { SimulationResult } from "@workspace/api-client-react";
+import type { SimulationResult, RealBacktestResult } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AreaChart, Area, ResponsiveContainer, YAxis, Tooltip, XAxis } from "recharts";
 import { format } from "date-fns";
@@ -121,6 +122,10 @@ export default function Dashboard() {
   const [showSimResult, setShowSimResult] = useState(false);
   const [simBalance, setSimBalance] = useState<string>("100");
 
+  // Real backtest state
+  const [realResult, setRealResult] = useState<RealBacktestResult | null>(null);
+  const [showRealResult, setShowRealResult] = useState(false);
+
   // Mutations
   const { mutate: startBot, isPending: isStarting } = useStartBot({
     mutation: { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() }) }
@@ -134,6 +139,15 @@ export default function Dashboard() {
         setSimResult(data);
         setShowSimResult(true);
         queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() });
+      }
+    }
+  });
+
+  const { mutate: runBacktest, isPending: isBacktesting } = useRunRealBacktest({
+    mutation: {
+      onSuccess: (data) => {
+        setRealResult(data);
+        setShowRealResult(true);
       }
     }
   });
@@ -178,27 +192,42 @@ export default function Dashboard() {
           </div>
 
           {!isRunning && (
-            <div className="hidden sm:flex items-center gap-1">
-              <span className="text-[10px] text-muted-foreground">$</span>
-              <input
-                type="number"
-                min="10"
-                max="1000000"
-                value={simBalance}
-                onChange={e => setSimBalance(e.target.value)}
-                disabled={isSimulating}
-                className="w-20 h-8 bg-background border border-yellow-500/30 text-yellow-300 text-xs font-mono px-2 focus:outline-none focus:border-yellow-400 rounded-none"
-                placeholder="100"
-              />
+            <div className="hidden sm:flex items-center gap-2">
+              {/* Synthetic sim */}
+              <div className="flex items-center gap-1">
+                <span className="text-[10px] text-muted-foreground">$</span>
+                <input
+                  type="number"
+                  min="10"
+                  max="1000000"
+                  value={simBalance}
+                  onChange={e => setSimBalance(e.target.value)}
+                  disabled={isSimulating || isBacktesting}
+                  className="w-20 h-8 bg-background border border-yellow-500/30 text-yellow-300 text-xs font-mono px-2 focus:outline-none focus:border-yellow-400 rounded-none"
+                  placeholder="100"
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => runSimulation({ trades: 1000, startBalance: parseFloat(simBalance) || 100 })}
+                  disabled={isSimulating || isBacktesting || isRunning}
+                  className="font-bold gap-1 text-xs border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 hover:border-yellow-400"
+                >
+                  <Zap className={cn("w-3 h-3", isSimulating && "animate-spin")} />
+                  {isSimulating ? "..." : "SIM"}
+                </Button>
+              </div>
+
+              {/* Real Polymarket backtest */}
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => runSimulation({ trades: 1000, startBalance: parseFloat(simBalance) || 100 })}
-                disabled={isSimulating || isRunning}
-                className="font-bold gap-2 border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 hover:border-yellow-400"
+                onClick={() => runBacktest({ startBalance: parseFloat(simBalance) || 100 })}
+                disabled={isSimulating || isBacktesting || isRunning}
+                className="font-bold gap-1 text-xs border-cyan-500/40 text-cyan-400 hover:bg-cyan-500/10 hover:border-cyan-400"
               >
-                <Zap className={cn("w-4 h-4", isSimulating && "animate-spin")} />
-                {isSimulating ? "SIMULATING..." : "SIM 1000"}
+                <Database className={cn("w-3 h-3", isBacktesting && "animate-spin")} />
+                {isBacktesting ? "FETCHING..." : "REAL DATA"}
               </Button>
             </div>
           )}
@@ -281,6 +310,93 @@ export default function Dashboard() {
             <div className="text-[10px] text-muted-foreground border-t border-border pt-3 flex justify-between">
               <span>Wins: {simResult.wins} / Losses: {simResult.losses}</span>
               <span>Completed in {simResult.durationMs}ms</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* REAL BACKTEST RESULTS OVERLAY */}
+      {showRealResult && realResult && (
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setShowRealResult(false)}>
+          <div className="border border-cyan-500/60 bg-background max-w-2xl w-full max-h-[85vh] overflow-y-auto p-6 font-mono relative" onClick={e => e.stopPropagation()}>
+            <button className="absolute top-3 right-3 text-muted-foreground hover:text-foreground" onClick={() => setShowRealResult(false)}>
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-2">
+                <Database className="w-5 h-5 text-cyan-400" />
+                <span className="text-cyan-400 font-bold tracking-widest text-sm">REAL_MARKET_BACKTEST</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-muted-foreground border border-border px-2 py-1">
+                  DEPOSIT: ${(realResult.finalBalance - realResult.totalPnl).toFixed(2)}
+                </span>
+                <span className="text-[10px] text-cyan-500/70 border border-cyan-500/20 px-2 py-1">
+                  {realResult.marketsAnalyzed} MARKETS
+                </span>
+              </div>
+            </div>
+
+            {/* Summary stats */}
+            <div className="grid grid-cols-3 gap-2 text-xs mb-4">
+              <div className="border border-border bg-secondary/30 p-2">
+                <div className="text-muted-foreground mb-1">TOTAL TRADES</div>
+                <div className="text-xl font-bold text-cyan-400">{realResult.totalTrades}</div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-2">
+                <div className="text-muted-foreground mb-1">P&L</div>
+                <div className={cn("text-xl font-bold", realResult.totalPnl >= 0 ? "text-primary text-glow" : "text-destructive text-glow-red")}>
+                  {realResult.totalPnl >= 0 ? "+" : ""}{realResult.totalPnl.toFixed(4)}$
+                </div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-2">
+                <div className="text-muted-foreground mb-1">WIN RATE</div>
+                <div className={cn("text-xl font-bold", realResult.winRate >= 0.5 ? "text-primary" : "text-warning")}>
+                  {(realResult.winRate * 100).toFixed(1)}%
+                </div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-2">
+                <div className="text-muted-foreground mb-1">SHARPE</div>
+                <div className={cn("text-xl font-bold", realResult.sharpe >= 1 ? "text-primary" : "text-muted-foreground")}>
+                  {realResult.sharpe.toFixed(3)}
+                </div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-2">
+                <div className="text-muted-foreground mb-1">MAX DRAWDOWN</div>
+                <div className={cn("text-xl font-bold", realResult.maxDrawdown < 0.1 ? "text-primary" : "text-destructive")}>
+                  {(realResult.maxDrawdown * 100).toFixed(1)}%
+                </div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-2">
+                <div className="text-muted-foreground mb-1">FINAL BAL</div>
+                <div className="text-xl font-bold text-foreground">${realResult.finalBalance.toFixed(4)}</div>
+              </div>
+            </div>
+
+            {/* Per-market breakdown */}
+            <div className="text-[10px] text-cyan-400/70 uppercase tracking-widest mb-2 border-b border-border pb-1">
+              Per-Market Breakdown
+            </div>
+            <div className="space-y-1">
+              {realResult.markets.map((m, i) => (
+                <div key={i} className="flex items-center gap-2 text-[10px] border border-border/40 bg-secondary/20 px-2 py-1.5 hover:bg-secondary/40 transition-colors">
+                  <span className="text-muted-foreground shrink-0 w-6">{i + 1}.</span>
+                  <span className="flex-1 truncate" title={m.question}>{m.question}</span>
+                  <span className="shrink-0 text-muted-foreground w-10 text-right">{m.trades}T</span>
+                  <span className={cn("shrink-0 w-16 text-right font-bold", m.pnl >= 0 ? "text-primary" : "text-destructive")}>
+                    {m.pnl >= 0 ? "+" : ""}{m.pnl.toFixed(4)}$
+                  </span>
+                  <span className="shrink-0 text-muted-foreground w-12 text-right">
+                    {m.pricePoints}pts
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="text-[10px] text-muted-foreground border-t border-border pt-3 mt-3 flex justify-between">
+              <span>{realResult.dataSource}</span>
+              <span>{realResult.durationMs}ms</span>
             </div>
           </div>
         </div>

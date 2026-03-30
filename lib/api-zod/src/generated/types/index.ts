@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./backtestMarketResult";
 export * from "./botActionResponse";
 export * from "./botLog";
 export * from "./botStatus";
@@ -15,6 +16,8 @@ export * from "./healthStatus";
 export * from "./market";
 export * from "./marketAnalysis";
 export * from "./position";
+export * from "./realBacktestRequest";
+export * from "./realBacktestResult";
 export * from "./simulationRequest";
 export * from "./simulationResult";
 export * from "./trade";

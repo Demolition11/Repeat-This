@@ -10,6 +10,7 @@ import { desc } from "drizzle-orm";
 import { startBot, stopBot, getStatus } from "../lib/trading/engine.js";
 import { getMarkets } from "../lib/trading/markets.js";
 import { runFastSimulation } from "../lib/trading/simulator.js";
+import { runRealBacktest } from "../lib/polymarket/backtester.js";
 import {
   GetBotStatusResponse,
   StartBotResponse,
@@ -21,6 +22,8 @@ import {
   GetAnalysisResponse,
   RunSimulationBody,
   RunSimulationResponse,
+  RunRealBacktestBody,
+  RunRealBacktestResponse,
 } from "@workspace/api-zod";
 
 const router: IRouter = Router();
@@ -126,6 +129,12 @@ router.post("/bot/simulate", async (req, res) => {
   const { trades, startBalance } = RunSimulationBody.parse(req.body);
   const result = await runFastSimulation(trades, startBalance ?? undefined);
   res.json(RunSimulationResponse.parse(result));
+});
+
+router.post("/bot/backtest-real", async (req, res) => {
+  const { startBalance } = RunRealBacktestBody.parse(req.body);
+  const result = await runRealBacktest(startBalance ?? 10000);
+  res.json(RunRealBacktestResponse.parse(result));
 });
 
 export default router;
