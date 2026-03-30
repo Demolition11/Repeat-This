@@ -60,7 +60,7 @@ let lastFillReset: number = Date.now();
 // Event-driven re-analysis tracking
 const marketAnalyzing = new Set<string>();          // markets currently being analyzed by Claude
 const marketLastAnalyzed = new Map<string, number>(); // marketId → last analysis timestamp
-const MIN_REANALYZE_MS = 45_000;                    // min 45s cooldown per market between Claude calls
+const MIN_REANALYZE_MS = 15_000;                    // min 15s cooldown per market between Claude calls
 
 async function initBotState(): Promise<void> {
   try {
