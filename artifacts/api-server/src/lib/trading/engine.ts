@@ -405,8 +405,12 @@ export function getStatus() {
   const markets = getMarkets();
   const winRate =
     botState.totalTrades > 0 ? botState.wins / botState.totalTrades : 0;
-  const sharpe = botState.totalPnl > 0 ? 2.1 + Math.random() * 0.3 : 0;
-  const spread = 0.025 + Math.random() * 0.01;
+  // Sharpe-like ratio: annualised return / assumed volatility (stable, not random)
+  const returnPct = sessionStartBalance ? botState.totalPnl / sessionStartBalance : 0;
+  const sharpe = botState.totalTrades > 5
+    ? Math.max(0, (returnPct / 0.02) * Math.sqrt(botState.totalTrades))
+    : 0;
+  const spread = 0.025;
   const inventory = pendingOrders.length;
 
   return {
@@ -431,8 +435,7 @@ export async function startBot(): Promise<void> {
 
   botState.running = true;
   botState.startedAt = new Date().toISOString();
-  botState.totalTokensUsed = 0;
-  botState.claudeCallsTotal = 0;
+  // NOTE: claudeCallsTotal and totalTokensUsed are cumulative across sessions — not reset here
   sessionStartBalance = botState.balance; // record balance at session start for kill switch
 
   // Reset event-driven tracking
