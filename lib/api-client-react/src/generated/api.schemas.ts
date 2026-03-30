@@ -87,6 +87,7 @@ export interface MarketAnalysis {
 
 export interface RealBacktestRequest {
   startBalance?: number;
+  historyDays?: 7 | 30;
 }
 
 export interface BacktestMarketResult {
@@ -96,9 +97,11 @@ export interface BacktestMarketResult {
   trades: number;
   wins: number;
   pnl: number;
+  fees: number;
   startPrice: number;
   endPrice: number;
   priceHistory: number[];
+  volatility: number;
 }
 
 export interface RealBacktestResult {
@@ -108,6 +111,7 @@ export interface RealBacktestResult {
   losses: number;
   winRate: number;
   totalPnl: number;
+  totalFees: number;
   finalBalance: number;
   maxDrawdown: number;
   sharpe: number;
@@ -116,6 +120,8 @@ export interface RealBacktestResult {
   durationMs: number;
   dataSource: string;
   marketsAnalyzed: number;
+  historyDays: number;
+  adverseSelectionEvents: number;
 }
 
 export interface SimulationRequest {

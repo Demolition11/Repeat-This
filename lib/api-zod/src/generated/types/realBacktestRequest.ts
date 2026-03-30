@@ -8,4 +8,5 @@
 
 export interface RealBacktestRequest {
   startBalance?: number;
+  historyDays?: 7 | 30;
 }

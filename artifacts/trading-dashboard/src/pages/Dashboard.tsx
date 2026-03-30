@@ -144,6 +144,7 @@ export default function Dashboard() {
   // Real backtest state
   const [realResult, setRealResult] = useState<RealBacktestResult | null>(null);
   const [showRealResult, setShowRealResult] = useState(false);
+  const [backtestDays, setBacktestDays] = useState<7 | 30>(30);
 
   // Mutations
   const { mutate: startBot, isPending: isStarting } = useStartBot({
@@ -313,16 +314,30 @@ export default function Dashboard() {
               </div>
 
               {/* Real Polymarket backtest */}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => runBacktest({ startBalance: parseFloat(simBalance) || 100 })}
-                disabled={isSimulating || isBacktesting || isRunning}
-                className="font-bold gap-1 text-xs border-cyan-500/40 text-cyan-400 hover:bg-cyan-500/10 hover:border-cyan-400"
-              >
-                <Database className={cn("w-3 h-3", isBacktesting && "animate-spin")} />
-                {isBacktesting ? "FETCHING..." : "REAL DATA"}
-              </Button>
+              <div className="flex items-center gap-1">
+                <button
+                  className={cn("text-[10px] px-1.5 py-0.5 border transition-colors", backtestDays === 7 ? "border-cyan-400 text-cyan-300 bg-cyan-500/10" : "border-border text-muted-foreground hover:border-cyan-500/40")}
+                  onClick={() => setBacktestDays(7)}
+                  disabled={isBacktesting}
+                  title="7-day backtest"
+                >7D</button>
+                <button
+                  className={cn("text-[10px] px-1.5 py-0.5 border transition-colors", backtestDays === 30 ? "border-cyan-400 text-cyan-300 bg-cyan-500/10" : "border-border text-muted-foreground hover:border-cyan-500/40")}
+                  onClick={() => setBacktestDays(30)}
+                  disabled={isBacktesting}
+                  title="30-day backtest"
+                >30D</button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => runBacktest({ startBalance: parseFloat(simBalance) || 100, historyDays: backtestDays })}
+                  disabled={isSimulating || isBacktesting || isRunning}
+                  className="font-bold gap-1 text-xs border-cyan-500/40 text-cyan-400 hover:bg-cyan-500/10 hover:border-cyan-400"
+                >
+                  <Database className={cn("w-3 h-3", isBacktesting && "animate-spin")} />
+                  {isBacktesting ? "FETCHING..." : "REAL DATA"}
+                </Button>
+              </div>
             </div>
           )}
 
@@ -437,24 +452,24 @@ export default function Dashboard() {
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-[10px] text-muted-foreground border border-border px-2 py-1">
-                  DEPOSIT: ${(realResult.finalBalance - realResult.totalPnl).toFixed(2)}
+                  {realResult.historyDays}D HISTORY
                 </span>
                 <span className="text-[10px] text-cyan-500/70 border border-cyan-500/20 px-2 py-1">
-                  {realResult.marketsAnalyzed} MARKETS
+                  {realResult.marketsAnalyzed} MKTS · 2% FEE
                 </span>
               </div>
             </div>
 
-            {/* Summary stats */}
-            <div className="grid grid-cols-3 gap-2 text-xs mb-4">
+            {/* Summary stats — 3×2 grid */}
+            <div className="grid grid-cols-3 gap-2 text-xs mb-3">
               <div className="border border-border bg-secondary/30 p-2">
                 <div className="text-muted-foreground mb-1">TOTAL TRADES</div>
-                <div className="text-xl font-bold text-cyan-400">{realResult.totalTrades}</div>
+                <div className="text-xl font-bold text-cyan-400">{realResult.totalTrades.toLocaleString()}</div>
               </div>
               <div className="border border-border bg-secondary/30 p-2">
-                <div className="text-muted-foreground mb-1">P&L</div>
+                <div className="text-muted-foreground mb-1">NET P&L</div>
                 <div className={cn("text-xl font-bold", realResult.totalPnl >= 0 ? "text-primary text-glow" : "text-destructive text-glow-red")}>
-                  {realResult.totalPnl >= 0 ? "+" : ""}{realResult.totalPnl.toFixed(4)}$
+                  {realResult.totalPnl >= 0 ? "+" : ""}{realResult.totalPnl.toFixed(2)}$
                 </div>
               </div>
               <div className="border border-border bg-secondary/30 p-2">
@@ -466,36 +481,55 @@ export default function Dashboard() {
               <div className="border border-border bg-secondary/30 p-2">
                 <div className="text-muted-foreground mb-1">SHARPE</div>
                 <div className={cn("text-xl font-bold", realResult.sharpe >= 1 ? "text-primary" : "text-muted-foreground")}>
-                  {realResult.sharpe.toFixed(3)}
+                  {realResult.sharpe.toFixed(2)}
                 </div>
               </div>
               <div className="border border-border bg-secondary/30 p-2">
-                <div className="text-muted-foreground mb-1">MAX DRAWDOWN</div>
+                <div className="text-muted-foreground mb-1">MAX DD</div>
                 <div className={cn("text-xl font-bold", realResult.maxDrawdown < 0.1 ? "text-primary" : "text-destructive")}>
                   {(realResult.maxDrawdown * 100).toFixed(1)}%
                 </div>
               </div>
               <div className="border border-border bg-secondary/30 p-2">
                 <div className="text-muted-foreground mb-1">FINAL BAL</div>
-                <div className="text-xl font-bold text-foreground">${realResult.finalBalance.toFixed(4)}</div>
+                <div className="text-xl font-bold text-foreground">${realResult.finalBalance.toFixed(2)}</div>
+              </div>
+            </div>
+
+            {/* Secondary stats row */}
+            <div className="grid grid-cols-3 gap-2 text-[10px] mb-4">
+              <div className="border border-border/50 bg-secondary/20 px-2 py-1.5 flex justify-between">
+                <span className="text-muted-foreground">FEES PAID</span>
+                <span className="text-destructive font-bold">-${(realResult.totalFees ?? 0).toFixed(2)}</span>
+              </div>
+              <div className="border border-border/50 bg-secondary/20 px-2 py-1.5 flex justify-between">
+                <span className="text-muted-foreground">ADVERSE SEL</span>
+                <span className="text-warning font-bold">{realResult.adverseSelectionEvents ?? 0} hits</span>
+              </div>
+              <div className="border border-border/50 bg-secondary/20 px-2 py-1.5 flex justify-between">
+                <span className="text-muted-foreground">BEST TRADE</span>
+                <span className="text-primary font-bold">+${realResult.bestTrade.toFixed(2)}</span>
               </div>
             </div>
 
             {/* Per-market breakdown */}
             <div className="text-[10px] text-cyan-400/70 uppercase tracking-widest mb-2 border-b border-border pb-1">
-              Per-Market Breakdown
+              Per-Market Breakdown (sorted by trades)
             </div>
             <div className="space-y-1">
-              {realResult.markets.map((m, i) => (
+              {realResult.markets.filter(m => m.trades > 0).map((m, i) => (
                 <div key={i} className="flex items-center gap-2 text-[10px] border border-border/40 bg-secondary/20 px-2 py-1.5 hover:bg-secondary/40 transition-colors">
-                  <span className="text-muted-foreground shrink-0 w-6">{i + 1}.</span>
+                  <span className="text-muted-foreground shrink-0 w-5">{i + 1}.</span>
                   <span className="flex-1 truncate" title={m.question}>{m.question}</span>
                   <span className="shrink-0 text-muted-foreground w-10 text-right">{m.trades}T</span>
-                  <span className={cn("shrink-0 w-16 text-right font-bold", m.pnl >= 0 ? "text-primary" : "text-destructive")}>
-                    {m.pnl >= 0 ? "+" : ""}{m.pnl.toFixed(4)}$
+                  <span className={cn("shrink-0 w-8 text-right", m.wins / Math.max(m.trades,1) >= 0.5 ? "text-primary" : "text-warning")}>
+                    {m.trades > 0 ? ((m.wins / m.trades) * 100).toFixed(0) : 0}%
                   </span>
-                  <span className="shrink-0 text-muted-foreground w-12 text-right">
-                    {m.pricePoints}pts
+                  <span className={cn("shrink-0 w-16 text-right font-bold", m.pnl >= 0 ? "text-primary" : "text-destructive")}>
+                    {m.pnl >= 0 ? "+" : ""}{m.pnl.toFixed(2)}$
+                  </span>
+                  <span className="shrink-0 text-orange-500/70 w-14 text-right">
+                    -{(m.fees ?? 0).toFixed(2)}$
                   </span>
                 </div>
               ))}

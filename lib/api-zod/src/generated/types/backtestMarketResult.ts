@@ -13,7 +13,9 @@ export interface BacktestMarketResult {
   trades: number;
   wins: number;
   pnl: number;
+  fees: number;
   startPrice: number;
   endPrice: number;
   priceHistory: number[];
+  volatility: number;
 }

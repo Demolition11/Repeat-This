@@ -152,8 +152,8 @@ router.post("/bot/simulate", async (req, res) => {
 });
 
 router.post("/bot/backtest-real", async (req, res) => {
-  const { startBalance } = RunRealBacktestBody.parse(req.body);
-  const result = await runRealBacktest(startBalance ?? 10000);
+  const { startBalance, historyDays } = RunRealBacktestBody.parse(req.body);
+  const result = await runRealBacktest(startBalance ?? 10000, (historyDays ?? 30) as 7 | 30);
   res.json(RunRealBacktestResponse.parse(result));
 });
 

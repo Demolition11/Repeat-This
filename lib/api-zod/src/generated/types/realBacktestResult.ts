@@ -14,6 +14,7 @@ export interface RealBacktestResult {
   losses: number;
   winRate: number;
   totalPnl: number;
+  totalFees: number;
   finalBalance: number;
   maxDrawdown: number;
   sharpe: number;
@@ -22,4 +23,6 @@ export interface RealBacktestResult {
   durationMs: number;
   dataSource: string;
   marketsAnalyzed: number;
+  historyDays: number;
+  adverseSelectionEvents: number;
 }
