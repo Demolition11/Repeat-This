@@ -1,6 +1,7 @@
 import { anthropic } from "@workspace/integrations-anthropic-ai";
 import { db } from "@workspace/db";
-import { marketAnalysisTable } from "@workspace/db";
+import { marketAnalysisTable, tradesTable } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
 import type { Market } from "./markets.js";
 import { logger } from "../logger.js";
 import { addLog } from "./logger.js";
@@ -13,6 +14,42 @@ export interface AIDecision {
   size: number | null;
   confidence: number;
   tokensUsed: number;
+}
+
+async function getMarketHistory(marketId: string): Promise<string> {
+  try {
+    const stats = await db
+      .select({
+        totalTrades: sql<number>`count(*)`,
+        wins: sql<number>`sum(case when pnl > 0 then 1 else 0 end)`,
+        totalPnl: sql<number>`round(sum(pnl)::numeric, 4)`,
+        avgPnl: sql<number>`round(avg(pnl)::numeric, 4)`,
+        lastPnl: sql<number>`round(sum(case when timestamp > now() - interval '10 minutes' then pnl else 0 end)::numeric, 4)`,
+      })
+      .from(tradesTable)
+      .where(eq(tradesTable.marketId, marketId));
+
+    const row = stats[0];
+    const total = Number(row.totalTrades ?? 0);
+
+    if (total === 0) return "No trading history on this market yet.";
+
+    const wins = Number(row.wins ?? 0);
+    const winRate = total > 0 ? ((wins / total) * 100).toFixed(0) : "0";
+    const avgPnl = Number(row.avgPnl ?? 0).toFixed(4);
+    const totalPnl = Number(row.totalPnl ?? 0).toFixed(4);
+    const recentPnl = Number(row.lastPnl ?? 0).toFixed(4);
+    const trend = Number(recentPnl) > 0 ? "📈 profitable recently" : Number(recentPnl) < 0 ? "📉 losing recently" : "➡️ flat recently";
+
+    return `My trading history on THIS market:
+- Total trades: ${total}
+- Win rate: ${winRate}% (${wins}/${total})
+- Total PnL: $${totalPnl}
+- Avg PnL per trade: $${avgPnl}
+- Last 10 min PnL: $${recentPnl} (${trend})`;
+  } catch {
+    return "Trading history unavailable.";
+  }
 }
 
 export async function analyzeMarket(market: Market): Promise<AIDecision> {
@@ -31,6 +68,8 @@ export async function analyzeMarket(market: Market): Promise<AIDecision> {
         )
       : 0;
 
+  const marketHistory = await getMarketHistory(market.id);
+
   // All prices as proportions 0.00-1.00 (NOT cents) for clarity
   const prompt = `You are an automated market maker on a prediction market (like Polymarket).
 Your goal is to earn profit by posting bid and ask orders and capturing the spread.
@@ -48,16 +87,23 @@ Price trend (last 10 ticks): ${recentPrices.map(p => p.toFixed(3)).join(" → ")
 Price change: ${priceChange > 0 ? "+" : ""}${priceChange.toFixed(4)}
 Volatility: ${volatility.toFixed(5)}
 
+${marketHistory}
+
 Decide whether to post market-making bid+ask orders.
 
 POST_ORDERS when:
 - Price is between 0.10 and 0.90 (not near resolution)
 - There is meaningful liquidity
 - Volatility is moderate
+- My recent trading history on this market is profitable or neutral
 
 SKIP when:
 - Price is near 0 or 1 (near resolution, risky)
 - Very low volume/liquidity
+- My recent trading history on this market shows consistent losses (negative avg PnL)
+
+If this market has been consistently losing recently, widen the spread or SKIP to reduce risk.
+If this market has been profitable, consider tightening spread slightly to capture more volume.
 
 Respond ONLY with valid JSON (no markdown, no code blocks):
 {
