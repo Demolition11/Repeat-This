@@ -231,4 +231,29 @@ router.get("/bot/wallet/positions", async (_req, res) => {
   }
 });
 
+/** Enable real order execution on Polymarket CLOB */
+router.post("/bot/real/enable", (_req, res) => {
+  const result = enableRealTrading();
+  if (!result.success) {
+    return res.status(400).json(result);
+  }
+  return res.json(result);
+});
+
+/** Disable real order execution (back to paper simulation) */
+router.post("/bot/real/disable", (_req, res) => {
+  disableRealTrading();
+  return res.json({ success: true, message: "Switched to paper simulation" });
+});
+
+/** Get real trading mode status */
+router.get("/bot/real/status", (_req, res) => {
+  const walletStatus = getConfigStatus();
+  return res.json({
+    realTradingEnabled: isRealTradingEnabled(),
+    walletConfigured: walletStatus.configured,
+    walletAddress: walletStatus.address,
+  });
+});
+
 export default router;

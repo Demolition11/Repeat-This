@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { WalletSettings } from "@/components/WalletSettings";
 import { 
   useGetBotStatus, 
   useGetMarkets, 
@@ -744,6 +745,9 @@ export default function Dashboard() {
               )}
             </div>
           </div>
+
+          {/* Wallet Settings */}
+          <WalletSettings />
         </aside>
 
       </div>

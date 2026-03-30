@@ -5,14 +5,47 @@
 pnpm workspace monorepo using TypeScript — Polymarket paper trading bot with Claude AI.
 
 ### Trading Bot Features
-- **Live mode**: Fetches real Polymarket markets (CLOB + Gamma APIs), filters for 8-92% price range
+- **Live mode**: Fetches real Polymarket markets (CLOB + Gamma APIs), volatility-ranked
 - **Sim mode**: 12 simulated markets with random drift
 - **AI**: Claude claude-sonnet-4-6 analyzes each market, returns BID/ASK/SKIP decisions
 - **Kill switch**: stops at 80% of session start balance
-- **Position sizing**: 1.5% of balance per trade
+- **Position sizing**: 0.7–2.5% of balance based on Claude confidence
 - **Dashboard**: Cyberpunk terminal UI at `/trading-dashboard`
 - **Live/SIM toggle**: POST /api/bot/mode/live and /api/bot/mode/sim
-- **Market filter**: `initLiveMarkets()` fetches 48 candidates, filters for 0.08-0.92 midpoint
+- **Market filter**: Fetches top-10 volatility-ranked markets; pre-filters price <8¢ or >92¢ (near resolution)
+- **Spread filters**: Requires spread > 6¢; min spread by liquidity tier: <$50k→10¢, <$150k→8¢, else→6¢
+- **Momentum filter**: 10-tick window, threshold 0.04%/tick avg drift; skips poisoned side on trend
+- **Stale order cancellation**: Cancels previous orders before re-posting fresh quotes
+- **Order lifetime**: 90 seconds (was 30s); price-crossing fill model + passive probability fill
+- **P&L model**: Fill price is order.price anchor; 3-8¢ spread capture with 30% adverse selection rate
+
+### Real Polymarket Wallet Integration
+- **realTrader.ts**: EIP-712 order signing (ethers.js), HMAC-SHA256 L2 auth headers
+- **Order placement**: POST /order to Polymarket CLOB API (chain ID 137 = Polygon)
+- **Balance fetch**: Real USDC balance from Polymarket API
+- **Position fetch**: Real open positions from Polymarket API
+- **Env secrets**: POLY_PRIVATE_KEY, POLY_API_KEY, POLY_API_SECRET, POLY_API_PASSPHRASE, POLY_FUNDER_ADDRESS
+- **Routes**:
+  - POST /api/bot/wallet/configure — configure credentials at runtime
+  - GET  /api/bot/wallet/status — check if wallet connected
+  - POST /api/bot/wallet/reload-env — reload from env vars
+  - GET  /api/bot/wallet/balance — fetch real USDC balance
+  - GET  /api/bot/wallet/positions — fetch real open positions
+  - POST /api/bot/real/enable — enable real order execution
+  - POST /api/bot/real/disable — switch back to paper simulation
+  - GET  /api/bot/real/status — real trading mode status
+- **Dashboard panel**: WalletSettings.tsx collapsible panel in right sidebar
+  - Shows connection status, real USDC balance, real trading toggle
+  - Form for entering API credentials; "ENV" button to load from env vars
+
+### Bot Iteration History
+| Version | Changes | PnL (15min) | WR |
+|---------|---------|-------------|-----|
+| v1 | Baseline | +$8.02 | 67.9% |
+| v2 | Momentum filter | +$5.24 | 68.4% |
+| v3 | Fixed threshold (0.04%/tick) | +$6.39 | 77.8% |
+| v4 | Liquidity spread, 90s lifetime, stale cancel | N/A (sim bug) | — |
+| v5 | P&L model fixed, near-resolution filter | +$28.48 | 75.5% |
 
 ## Stack
 

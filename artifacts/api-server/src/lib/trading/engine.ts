@@ -240,15 +240,19 @@ function simulateOrderFill(order: PendingOrder): boolean {
   if (gap > 0.05) return false; // more than 5¢ away — virtually no fill chance
 
   // Boost when order is INSIDE the real spread (between liveBid and liveAsk)
+  // Only meaningful when spread is narrow (< 20¢); wide spreads have no real traffic.
   const liveBid = market.liveBid ?? currentPrice - 0.03;
   const liveAsk = market.liveAsk ?? currentPrice + 0.03;
+  const realSpread = liveAsk - liveBid;
   const insideSpread =
-    (order.side === "BID" && order.price >= liveBid) ||
-    (order.side === "ASK" && order.price <= liveAsk);
+    realSpread < 0.20 && (
+      (order.side === "BID" && order.price >= liveBid) ||
+      (order.side === "ASK" && order.price <= liveAsk)
+    );
 
   const closeness    = Math.max(0, 1 - gap / 0.05);                        // 0→1
   const volumeFactor = Math.min(1, (market.volume || 50_000) / 300_000);   // 0→1
-  const spreadBoost  = insideSpread ? 4.0 : 1.0;                           // 4× if inside spread
+  const spreadBoost  = insideSpread ? 4.0 : 1.0;                           // 4× if inside NARROW spread
 
   // Base: ~0.05% per 300ms at midpoint on high-volume market (inside spread = ~0.2%)
   const passiveProb = 0.0005 * closeness * (0.5 + volumeFactor) * spreadBoost;
@@ -260,7 +264,12 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
   const market = getMarket(order.marketId);
   if (!market) return;
 
-  const currentPrice = order.outcome === "YES" ? market.yesPrice : market.noPrice;
+  // IMPORTANT: Use order.price as the fill price basis, NOT the current market price.
+  // The fill triggers when the price CROSSES the order (price <= bid or price >= ask).
+  // But by the time processOrderFill runs, the live price may have moved far from the
+  // fill price. Using currentPrice would create unrealistic P&L (e.g. buy at 2¢,
+  // then currentPrice jumps to 98¢ before we compute exit → $48 profit vs realistic $0.05).
+  const fillPrice = order.price; // use order price as anchor (conservative + realistic)
 
   // Realistic market-making P&L with adverse selection + Polymarket 2% fee:
   //
@@ -270,9 +279,12 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
   // 3. Polymarket fee: 2% of notional, always subtracted.
   const isAdverseSelection = Math.random() < 0.30;
   const direction = isAdverseSelection ? -1 : 1;
-  const volatility = 0.03 + Math.random() * 0.04; // 3–7% price movement post-fill
-  const priceShift = direction * volatility * (order.side === "BID" ? 1 : -1);
-  const exitPrice = Math.max(0.01, Math.min(0.99, currentPrice + priceShift));
+  // Spread capture: 3–8¢ per fill (realistic for a market maker)
+  const spreadCapture = 0.03 + Math.random() * 0.05;
+  // For BID: favorable = price goes up (earn spread), adverse = price goes down (lose)
+  // For ASK: favorable = price goes down (earn spread), adverse = price goes up (lose)
+  const priceShift = direction * spreadCapture * (order.side === "BID" ? 1 : -1);
+  const exitPrice = Math.max(0.01, Math.min(0.99, fillPrice + priceShift));
 
   const grossPnl = order.side === "BID"
     ? (exitPrice - order.price) * order.size
@@ -392,6 +404,21 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
       );
       // Retry sooner — spread may widen in 10s
       setTimeout(() => scheduleMarketReanalysis(market.id), 10_000);
+      return;
+    }
+
+    // ── Pre-filter: skip near-resolution markets (price < 8¢ or > 92¢) ────────
+    // Markets near resolution have extreme adverse selection — if price is 95¢,
+    // the market is about to resolve YES and the spread is just residual risk premium.
+    // Posting quotes here means selling YES at 98¢ when it resolves at 100¢ (loss).
+    const midPrice = market.yesPrice;
+    if (midPrice < 0.08 || midPrice > 0.92) {
+      await addLog(
+        "INFO",
+        `Pre-filter SKIP ${market.question.slice(0, 40)}: price ${(midPrice * 100).toFixed(0)}¢ near resolution (<8¢ or >92¢)`,
+        null
+      );
+      setTimeout(() => scheduleMarketReanalysis(market.id), 60_000);
       return;
     }
 
