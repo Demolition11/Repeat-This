@@ -76,6 +76,8 @@ async function initBotState(): Promise<void> {
         totalPnl: s.totalPnl,
         fillsThisSecond: 0,
         fillsPerSecond: 0,
+        totalTokensUsed: 0,
+        claudeCallsTotal: 0,
       };
     } else {
       await db.insert(botStateTable).values({
