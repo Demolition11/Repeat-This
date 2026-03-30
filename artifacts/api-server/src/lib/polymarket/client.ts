@@ -96,6 +96,28 @@ export async function fetchPriceHistory(
   return (data.history ?? []).map((h) => ({ t: h.t, p: h.p }));
 }
 
+/**
+ * Compute realized volatility for a token from its 1-week hourly price history.
+ * Returns mean absolute hourly price change (0.00–1.00 scale).
+ * Higher = more frequent/larger price swings = better for order crossing.
+ */
+export async function fetchVolatility(tokenId: string): Promise<number> {
+  try {
+    const history = await fetchPriceHistory(tokenId, "1w", 60);
+    if (history.length < 2) return 0;
+
+    let totalAbsChange = 0;
+    let count = 0;
+    for (let i = 1; i < history.length; i++) {
+      totalAbsChange += Math.abs(history[i].p - history[i - 1].p);
+      count++;
+    }
+    return count > 0 ? totalAbsChange / count : 0; // mean absolute hourly change
+  } catch {
+    return 0;
+  }
+}
+
 /** Fetch live order book for a token */
 export async function fetchOrderBook(tokenId: string): Promise<OrderBook> {
   type BookResp = {

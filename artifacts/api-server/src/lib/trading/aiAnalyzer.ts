@@ -100,7 +100,8 @@ Current NO price: ${market.noPrice.toFixed(3)}
 Liquidity: $${(market.liquidity / 1000).toFixed(0)}k
 Price trend (last 10 ticks): ${recentPrices.map(p => p.toFixed(3)).join(" → ")}
 Price change: ${priceChange > 0 ? "+" : ""}${priceChange.toFixed(4)}
-Volatility: ${volatility.toFixed(5)}${liveDataSection}
+Intraday volatility (bot session): ${volatility.toFixed(5)}
+7-day realized volatility: ${market.volatility !== undefined ? (market.volatility * 100).toFixed(3) + "¢/hr avg move" : "N/A"}${liveDataSection}
 
 ${marketHistory}
 

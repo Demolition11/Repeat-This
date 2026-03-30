@@ -1,4 +1,4 @@
-import { fetchTopMarkets, fetchOrderBook } from "../polymarket/client.js";
+import { fetchTopMarkets, fetchOrderBook, fetchVolatility } from "../polymarket/client.js";
 import { logger } from "../logger.js";
 
 export interface Market {
@@ -18,6 +18,8 @@ export interface Market {
   conditionId?: string;
   liveBid?: number;
   liveAsk?: number;
+  /** Mean absolute hourly price change over last 7 days (0.00–1.00) */
+  volatility?: number;
 }
 
 const INITIAL_MARKETS: Omit<Market, "priceHistory">[] = [
@@ -75,11 +77,19 @@ export function tickMarkets(): void {
   }
 }
 
-/** Load real Polymarket markets — replaces simulated markets in-memory */
+/** Load real Polymarket markets sorted by realized volatility (most volatile first).
+ *
+ * Phase 1 — parallel midpoint check: filter candidates to price range 0.08–0.92.
+ * Phase 2 — parallel volatility + order book: compute 7-day realized vol for each.
+ * Phase 3 — sort by volatility descending, take top TARGET_MARKETS.
+ *
+ * More volatile markets = more price crossings = more fills in the realistic simulator.
+ */
 export async function initLiveMarkets(): Promise<number> {
+  const TARGET_MARKETS = 24;
+
   try {
-    logger.info("Fetching real Polymarket markets...");
-    // Fetch 100 candidates so we can filter for price-range 0.08-0.92
+    logger.info("Fetching real Polymarket markets (volatility-ranked)...");
     const candidates = await fetchTopMarkets(100);
 
     if (candidates.length === 0) {
@@ -87,33 +97,49 @@ export async function initLiveMarkets(): Promise<number> {
       return 0;
     }
 
-    // Fetch midpoints for each candidate to filter by tradeable range
-    const priced: Array<{ pm: typeof candidates[0]; mid: number }> = [];
-    for (const pm of candidates) {
-      try {
+    // ── Phase 1: parallel midpoint check ──────────────────────────────────────
+    const midpointResults = await Promise.allSettled(
+      candidates.map(async (pm) => {
         const book = await fetchOrderBook(pm.yesTokenId);
-        const mid = book.midpoint;
-        if (mid >= 0.08 && mid <= 0.92) {
-          priced.push({ pm, mid });
-        }
-      } catch {
-        // skip markets with no order book
-      }
-      if (priced.length >= 24) break;
-    }
+        return { pm, book, mid: book.midpoint };
+      })
+    );
 
-    if (priced.length === 0) {
+    const inRange = midpointResults
+      .filter((r): r is PromiseFulfilledResult<{ pm: typeof candidates[0]; book: Awaited<ReturnType<typeof fetchOrderBook>>; mid: number }> =>
+        r.status === "fulfilled" && r.value.mid >= 0.08 && r.value.mid <= 0.92
+      )
+      .map((r) => r.value);
+
+    if (inRange.length === 0) {
       logger.warn("No tradeable markets found in 0.08-0.92 range");
       return 0;
     }
 
+    logger.info({ inRange: inRange.length }, "Phase 1 complete — fetching volatility");
+
+    // ── Phase 2: parallel volatility fetch ────────────────────────────────────
+    const withVol = await Promise.all(
+      inRange.map(async ({ pm, book, mid }) => {
+        const vol = await fetchVolatility(pm.yesTokenId);
+        return { pm, book, mid, vol };
+      })
+    );
+
+    // ── Phase 3: sort by volatility desc, take top TARGET_MARKETS ─────────────
+    const sorted = withVol.sort((a, b) => b.vol - a.vol).slice(0, TARGET_MARKETS);
+
+    logger.info(
+      sorted.map((m) => ({ q: m.pm.question.slice(0, 40), vol: m.vol.toFixed(5) })),
+      "Volatility-ranked markets selected"
+    );
+
     markets.clear();
 
-    for (const { pm, mid } of priced) {
+    for (const { pm, book, mid, vol } of sorted) {
       const id = pm.conditionId;
-      const book = await fetchOrderBook(pm.yesTokenId).catch(() => null);
-      const liveBid = book?.bids[0]?.price;
-      const liveAsk = book?.asks[0]?.price;
+      const liveBid = book.bids[0]?.price;
+      const liveAsk = book.asks[0]?.price;
       const clampedMid = Math.max(0.02, Math.min(0.98, mid));
 
       markets.set(id, {
@@ -132,12 +158,13 @@ export async function initLiveMarkets(): Promise<number> {
         conditionId: pm.conditionId,
         liveBid,
         liveAsk,
+        volatility: vol,
       });
     }
 
     liveMode = true;
     lastLiveSyncAt = Date.now();
-    logger.info({ count: markets.size }, "Live Polymarket markets loaded with real prices");
+    logger.info({ count: markets.size }, "Live markets loaded and ranked by volatility");
 
     return markets.size;
   } catch (err) {
