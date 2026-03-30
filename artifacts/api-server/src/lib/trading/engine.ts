@@ -54,6 +54,7 @@ let botState: BotStateExtended = {
 const pendingOrders: PendingOrder[] = [];
 let marketTickInterval: NodeJS.Timeout | null = null;
 let fillCheckInterval: NodeJS.Timeout | null = null;
+let sessionAutoStopTimer: NodeJS.Timeout | null = null;
 let lastFillReset: number = Date.now();
 
 // Event-driven re-analysis tracking
@@ -436,8 +437,25 @@ export async function startBot(): Promise<void> {
   marketAnalyzing.clear();
   marketLastAnalyzed.clear();
 
-  await addLog("INFO", `🚀 Trading bot started — event-driven AI mode | Balance: $${botState.balance.toFixed(2)} | Kill switch at: $${(botState.balance * 0.8).toFixed(2)}`, null);
+  const SESSION_DURATION_MS = 60 * 60 * 1000; // 1 hour
+  const endTime = new Date(Date.now() + SESSION_DURATION_MS);
+
+  await addLog("INFO", `🚀 Trading bot started — event-driven AI mode | Balance: $${botState.balance.toFixed(2)} | Kill switch at: $${(botState.balance * 0.8).toFixed(2)} | Auto-stop at: ${endTime.toLocaleTimeString()}`, null);
   broadcast("status", getStatus());
+
+  // Auto-stop after 1 hour with final report
+  sessionAutoStopTimer = setTimeout(async () => {
+    if (!botState.running) return;
+    const pnlPct = ((botState.totalPnl / (sessionStartBalance ?? 100)) * 100).toFixed(2);
+    const winRate = botState.totalTrades > 0 ? ((botState.wins / botState.totalTrades) * 100).toFixed(1) : "0.0";
+    await addLog(
+      "INFO",
+      `⏱️ 1-HOUR SESSION COMPLETE — Final balance: $${botState.balance.toFixed(4)} | P&L: ${botState.totalPnl >= 0 ? '+' : ''}$${botState.totalPnl.toFixed(4)} (${pnlPct}%) | Trades: ${botState.totalTrades} | Win: ${winRate}% | Claude calls: ${botState.claudeCallsTotal} | Tokens: ${botState.totalTokensUsed.toLocaleString()}`,
+      null
+    );
+    await stopBot();
+    broadcast("status", getStatus());
+  }, SESSION_DURATION_MS);
 
   // Market price tick every 1s
   marketTickInterval = setInterval(() => {
@@ -470,7 +488,7 @@ export async function stopBot(): Promise<void> {
 
   if (marketTickInterval) clearInterval(marketTickInterval);
   if (fillCheckInterval) clearInterval(fillCheckInterval);
-  // AI continuous loop exits automatically when botState.running = false
+  if (sessionAutoStopTimer) { clearTimeout(sessionAutoStopTimer); sessionAutoStopTimer = null; }
 
   pendingOrders.length = 0;
 
