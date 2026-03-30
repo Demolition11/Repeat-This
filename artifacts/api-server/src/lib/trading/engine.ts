@@ -106,14 +106,21 @@ function recordMarketFillResult(marketId: string, pnl: number): void {
 //   Uptrend   → informed buyers likely driving price → avoid ASK (would sell too cheap to them)
 //   Downtrend → informed sellers likely driving price → avoid BID (would buy too dear from them)
 //   Sideways  → no strong informed flow → post both sides (classic market making)
-const MOMENTUM_THRESHOLD = 0.012; // 1.2¢ net drift over last 5 ticks to qualify as trend
+// 0.4¢ net drift over last 10 ticks (~100s) to qualify as trend.
+// Prediction markets move slowly (0.2-0.8¢/min), so 1.2¢ was never triggered.
+// We need ≥6 ticks for a reliable signal (priceHistory starts with 1 element at session start).
+const MOMENTUM_THRESHOLD = 0.004;
+const MOMENTUM_WINDOW   = 10;  // look at last 10 ticks (~100 seconds)
+const MOMENTUM_MIN_TICKS = 6;  // need at least 6 ticks before trusting the signal
 
 function marketMomentum(priceHistory: number[]): "up" | "down" | "sideways" {
-  const recent = priceHistory.slice(-6);
-  if (recent.length < 4) return "sideways";
-  const drift = recent[recent.length - 1] - recent[0];
-  if (drift > MOMENTUM_THRESHOLD) return "up";
-  if (drift < -MOMENTUM_THRESHOLD) return "down";
+  const recent = priceHistory.slice(-MOMENTUM_WINDOW);
+  if (recent.length < MOMENTUM_MIN_TICKS) return "sideways"; // not enough data yet
+  // Use average of consecutive changes to reduce noise from single-tick spikes
+  const changes = recent.slice(1).map((p, i) => p - recent[i]);
+  const avgChange = changes.reduce((a, b) => a + b, 0) / changes.length;
+  if (avgChange > MOMENTUM_THRESHOLD / MOMENTUM_WINDOW) return "up";
+  if (avgChange < -MOMENTUM_THRESHOLD / MOMENTUM_WINDOW) return "down";
   return "sideways";
 }
 
