@@ -85,6 +85,7 @@ export interface MarketAnalysis {
 
 export interface SimulationRequest {
   trades: number;
+  startBalance?: number;
 }
 
 export interface SimulationResult {

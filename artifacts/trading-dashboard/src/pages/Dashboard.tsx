@@ -119,6 +119,7 @@ export default function Dashboard() {
   // Simulation state
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [showSimResult, setShowSimResult] = useState(false);
+  const [simBalance, setSimBalance] = useState<string>("100");
 
   // Mutations
   const { mutate: startBot, isPending: isStarting } = useStartBot({
@@ -177,16 +178,29 @@ export default function Dashboard() {
           </div>
 
           {!isRunning && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => runSimulation({ trades: 1000 })}
-              disabled={isSimulating || isRunning}
-              className="font-bold gap-2 border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 hover:border-yellow-400 hidden sm:flex"
-            >
-              <Zap className={cn("w-4 h-4", isSimulating && "animate-spin")} />
-              {isSimulating ? "SIMULATING..." : "SIM 1000"}
-            </Button>
+            <div className="hidden sm:flex items-center gap-1">
+              <span className="text-[10px] text-muted-foreground">$</span>
+              <input
+                type="number"
+                min="10"
+                max="1000000"
+                value={simBalance}
+                onChange={e => setSimBalance(e.target.value)}
+                disabled={isSimulating}
+                className="w-20 h-8 bg-background border border-yellow-500/30 text-yellow-300 text-xs font-mono px-2 focus:outline-none focus:border-yellow-400 rounded-none"
+                placeholder="100"
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => runSimulation({ trades: 1000, startBalance: parseFloat(simBalance) || 100 })}
+                disabled={isSimulating || isRunning}
+                className="font-bold gap-2 border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 hover:border-yellow-400"
+              >
+                <Zap className={cn("w-4 h-4", isSimulating && "animate-spin")} />
+                {isSimulating ? "SIMULATING..." : "SIM 1000"}
+              </Button>
+            </div>
           )}
 
           {isRunning ? (
@@ -211,9 +225,14 @@ export default function Dashboard() {
               <X className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-2 mb-5">
-              <Zap className="w-5 h-5 text-yellow-400" />
-              <span className="text-yellow-400 font-bold tracking-widest text-sm">SIMULATION_COMPLETE</span>
+            <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-2">
+                <Zap className="w-5 h-5 text-yellow-400" />
+                <span className="text-yellow-400 font-bold tracking-widest text-sm">SIMULATION_COMPLETE</span>
+              </div>
+              <span className="text-[10px] text-muted-foreground border border-border px-2 py-1">
+                DEPOSIT: ${(simResult.finalBalance - simResult.totalPnl).toFixed(2)}
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs mb-5">

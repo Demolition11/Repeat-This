@@ -370,6 +370,9 @@ components:
         trades:
           type: integer
           default: 1000
+        startBalance:
+          type: number
+          default: 10000
       required:
         - trades
     SimulationResult:

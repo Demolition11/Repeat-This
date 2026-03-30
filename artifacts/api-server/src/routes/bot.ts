@@ -123,8 +123,8 @@ router.get("/bot/analysis", async (_req, res) => {
 });
 
 router.post("/bot/simulate", async (req, res) => {
-  const { trades } = RunSimulationBody.parse(req.body);
-  const result = await runFastSimulation(trades);
+  const { trades, startBalance } = RunSimulationBody.parse(req.body);
+  const result = await runFastSimulation(trades, startBalance ?? undefined);
   res.json(RunSimulationResponse.parse(result));
 });
 

@@ -122,9 +122,11 @@ export const GetBotLogsResponse = zod.array(GetBotLogsResponseItem);
  * @summary Run fast paper trading simulation
  */
 export const runSimulationBodyTradesDefault = 1000;
+export const runSimulationBodyStartBalanceDefault = 10000;
 
 export const RunSimulationBody = zod.object({
   trades: zod.number().default(runSimulationBodyTradesDefault),
+  startBalance: zod.number().default(runSimulationBodyStartBalanceDefault),
 });
 
 export const RunSimulationResponse = zod.object({

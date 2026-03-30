@@ -26,7 +26,7 @@ export interface SimulationResult {
   durationMs: number;
 }
 
-function mmSpread(yesPrice: number, liquidity: number): { bid: number; ask: number; size: number } {
+function mmSpread(yesPrice: number, liquidity: number, balance: number): { bid: number; ask: number; size: number } {
   // Tighter spread in liquid markets, wider in illiquid
   const base = 0.025;
   const liquidityFactor = Math.max(0.5, Math.min(2.0, 200000 / liquidity));
@@ -40,9 +40,11 @@ function mmSpread(yesPrice: number, liquidity: number): { bid: number; ask: numb
   const bid = Math.max(0.01, yesPrice - spread / 2);
   const ask = Math.min(0.99, yesPrice + spread / 2);
 
-  // Kelly-like size: larger when more confident (price near 50¢)
+  // Scale size to 1-2% of current balance (Kelly-like, risk-adjusted)
   const distance = Math.abs(yesPrice - 0.5);
-  const size = Math.round(Math.max(25, Math.min(150, 100 - distance * 100)));
+  const pctRisk = 0.015 - distance * 0.01; // 0.5-1.5% of balance per trade
+  const rawSize = balance * pctRisk / yesPrice;
+  const size = Math.round(Math.max(1, Math.min(rawSize, balance * 0.05 / yesPrice)));
 
   return { bid, ask, size };
 }
@@ -52,14 +54,14 @@ function simulateFill(orderPrice: number, currentPrice: number): boolean {
   return Math.random() < Math.max(0, 0.75 - diff * 15);
 }
 
-export async function runFastSimulation(targetTrades: number): Promise<SimulationResult> {
+export async function runFastSimulation(targetTrades: number, customStartBalance?: number): Promise<SimulationResult> {
   const start = Date.now();
   const markets = getMarkets();
 
-  // Read current bot state for starting balance
+  // Use custom start balance if provided, otherwise read from bot state
   const stateRows = await db.select().from(botStateTable).limit(1);
-  let balance = stateRows.length > 0 ? stateRows[0].balance : 10000;
-  const startBalance = balance;
+  const startBalance = customStartBalance ?? (stateRows.length > 0 ? stateRows[0].balance : 10000);
+  let balance = startBalance;
 
   let wins = 0;
   let losses = 0;
@@ -72,8 +74,9 @@ export async function runFastSimulation(targetTrades: number): Promise<Simulatio
   let bestTrade = -Infinity;
   let worstTrade = Infinity;
 
-  // KILL SWITCH: stop if balance drops below 80% of start
+  // KILL SWITCH: stop if balance drops below 80% of start (20% max drawdown)
   const killSwitchFloor = startBalance * 0.80;
+  // For very small deposits ($100), floor = $80
 
   await addLog("INFO", `⚡ Fast simulation started — target: ${targetTrades} trades`, null);
 
@@ -95,7 +98,7 @@ export async function runFastSimulation(targetTrades: number): Promise<Simulatio
     const priceNoise = (Math.random() - 0.5) * 0.02;
     const simulatedPrice = Math.max(0.02, Math.min(0.98, market.yesPrice + priceNoise));
 
-    const { bid, ask, size } = mmSpread(simulatedPrice, market.liquidity);
+    const { bid, ask, size } = mmSpread(simulatedPrice, market.liquidity, balance);
     if (size === 0) continue;
 
     // Simulate BID fill

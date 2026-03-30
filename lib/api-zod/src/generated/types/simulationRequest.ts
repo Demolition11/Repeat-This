@@ -8,4 +8,5 @@
 
 export interface SimulationRequest {
   trades: number;
+  startBalance?: number;
 }
