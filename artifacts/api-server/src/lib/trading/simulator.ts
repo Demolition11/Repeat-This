@@ -217,6 +217,8 @@ export async function runFastSimulation(targetTrades: number, customStartBalance
     fillsPerSecond: 0,
     spread: 0.025,
     inventory: 0,
+    totalTokensUsed: 0,
+    claudeCallsTotal: 0,
   });
 
   return result;

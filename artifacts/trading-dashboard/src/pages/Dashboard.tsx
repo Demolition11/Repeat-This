@@ -559,8 +559,8 @@ export default function Dashboard() {
             <StatCard label="WIN RATE" value={`${((status?.winRate ?? 0) * 100).toFixed(1)}%`} highlight={true} />
             <StatCard label="SHARPE" value={(status?.sharpe ?? 0).toFixed(2)} />
             <StatCard label="TOTAL TRADES" value={status?.totalTrades ?? 0} />
-            <StatCard label="FILLS/SEC" value={status?.fillsPerSecond ?? 0} />
-            <StatCard label="INVENTORY" value={status?.inventory ?? 0} />
+            <StatCard label="CLAUDE CALLS" value={status?.claudeCallsTotal ?? 0} />
+            <StatCard label="TOKENS USED" value={(status?.totalTokensUsed ?? 0).toLocaleString()} />
           </div>
 
           {/* Positions */}

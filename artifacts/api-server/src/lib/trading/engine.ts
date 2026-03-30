@@ -33,7 +33,12 @@ interface BotState {
   fillsPerSecond: number;
 }
 
-let botState: BotState = {
+interface BotStateExtended extends BotState {
+  totalTokensUsed: number;
+  claudeCallsTotal: number;
+}
+
+let botState: BotStateExtended = {
   running: false,
   startedAt: null,
   balance: 10000,
@@ -42,12 +47,19 @@ let botState: BotState = {
   totalPnl: 0,
   fillsThisSecond: 0,
   fillsPerSecond: 0,
+  totalTokensUsed: 0,
+  claudeCallsTotal: 0,
 };
 
 const pendingOrders: PendingOrder[] = [];
 let marketTickInterval: NodeJS.Timeout | null = null;
 let fillCheckInterval: NodeJS.Timeout | null = null;
 let lastFillReset: number = Date.now();
+
+// Event-driven re-analysis tracking
+const marketAnalyzing = new Set<string>();          // markets currently being analyzed by Claude
+const marketLastAnalyzed = new Map<string, number>(); // marketId → last analysis timestamp
+const MIN_REANALYZE_MS = 45_000;                    // min 45s cooldown per market between Claude calls
 
 async function initBotState(): Promise<void> {
   try {
@@ -208,7 +220,9 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
 async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): Promise<void> {
   if (!botState.running) return;
   try {
+    botState.claudeCallsTotal += 1;
     const decision = await analyzeMarket(market);
+    botState.totalTokensUsed += decision.tokensUsed;
 
     if (
       decision.action === "POST_ORDERS" &&
@@ -242,7 +256,7 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
       await addLog(
         "INFO",
         `Orders placed: BID ${(decision.bid * 100).toFixed(1)}¢ / ASK ${(decision.ask * 100).toFixed(1)}¢ × ${scaledSize} shares (~$${(decision.bid * scaledSize).toFixed(2)})`,
-        `Spread: ${((decision.ask - decision.bid) * 100).toFixed(1)}¢ | Risk: ${(riskPerTrade).toFixed(2)}$`
+        `Spread: ${((decision.ask - decision.bid) * 100).toFixed(1)}¢ | Tokens: ${botState.totalTokensUsed.toLocaleString()} total`
       );
     }
 
@@ -257,42 +271,59 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
   }
 }
 
-async function runAIAnalysisContinuous(): Promise<void> {
-  await addLog("INFO", `🧠 AI engine online — analyzing all ${getMarkets().length} markets in parallel (concurrency: 4)`, null);
+// Event-driven: schedule re-analysis for a market after its orders are cleared
+function scheduleMarketReanalysis(marketId: string): void {
+  if (!botState.running) return;
+  if (marketAnalyzing.has(marketId)) return; // already running a Claude call for this market
 
-  while (botState.running) {
-    const markets = getMarkets();
-    const cycleStart = Date.now();
+  const lastAnalyzed = marketLastAnalyzed.get(marketId) ?? 0;
+  const elapsed = Date.now() - lastAnalyzed;
 
-    try {
-      // Analyze ALL markets in parallel, 4 at a time, with automatic retries
-      await batchProcess(
-        markets,
-        async (market) => {
-          if (!botState.running) return;
-          await analyzeAndPlaceOrders(market);
-        },
-        { concurrency: 4, retries: 3 }
-      );
+  if (elapsed < MIN_REANALYZE_MS) {
+    // Cooldown not expired — schedule for when it does
+    const waitMs = MIN_REANALYZE_MS - elapsed;
+    setTimeout(() => scheduleMarketReanalysis(marketId), waitMs + 100);
+    return;
+  }
 
-      const elapsed = ((Date.now() - cycleStart) / 1000).toFixed(1);
-      await addLog(
-        "INFO",
-        `✅ Full cycle complete — ${markets.length} markets analyzed in ${elapsed}s`,
-        null
-      );
-    } catch (err) {
-      logger.error({ err }, "AI analysis cycle error");
-    }
+  const market = getMarket(marketId);
+  if (!market) return;
 
-    // 5-minute pause between cycles — enough for prediction market MM, prevents API overload
-    // Over 24h: 288 cycles × 12 markets = 3,456 Claude calls
-    if (botState.running) {
-      const CYCLE_PAUSE_MS = 5 * 60 * 1000; // 5 minutes
-      const nextCycleAt = Date.now() + CYCLE_PAUSE_MS;
-      await addLog("INFO", `⏳ Next AI cycle in 5 min — fills & price ticks continue`, `Next at: ${new Date(nextCycleAt).toLocaleTimeString()}`);
-      await new Promise((resolve) => setTimeout(resolve, CYCLE_PAUSE_MS));
-    }
+  marketAnalyzing.add(marketId);
+  marketLastAnalyzed.set(marketId, Date.now());
+
+  analyzeAndPlaceOrders(market)
+    .catch((err) => logger.error({ err, marketId }, "Event-driven re-analysis error"))
+    .finally(() => marketAnalyzing.delete(marketId));
+}
+
+// Initial full sweep — analyzes ALL markets once to seed pending orders
+async function runInitialAnalysis(): Promise<void> {
+  const markets = getMarkets();
+  await addLog("INFO", `🧠 AI engine online — seeding ${markets.length} markets (event-driven mode)`, null);
+  const cycleStart = Date.now();
+
+  try {
+    await batchProcess(
+      markets,
+      async (market) => {
+        if (!botState.running) return;
+        marketAnalyzing.add(market.id);
+        marketLastAnalyzed.set(market.id, Date.now());
+        await analyzeAndPlaceOrders(market);
+        marketAnalyzing.delete(market.id);
+      },
+      { concurrency: 4, retries: 2 }
+    );
+
+    const elapsed = ((Date.now() - cycleStart) / 1000).toFixed(1);
+    await addLog(
+      "INFO",
+      `✅ Initial seeding complete — ${markets.length} markets in ${elapsed}s | Claude calls: ${botState.claudeCallsTotal} | Tokens: ${botState.totalTokensUsed.toLocaleString()}`,
+      "Each market will now re-trigger Claude automatically after its orders fill or expire"
+    );
+  } catch (err) {
+    logger.error({ err }, "Initial analysis error");
   }
 }
 
@@ -328,6 +359,9 @@ function checkFills(): void {
     lastFillReset = now;
   }
 
+  // Track which markets are affected in this tick
+  const affectedMarkets = new Set<string>();
+
   // Try to fill pending orders
   const toRemove: number[] = [];
   for (let i = 0; i < pendingOrders.length; i++) {
@@ -335,10 +369,12 @@ function checkFills(): void {
     // Expire old orders (> 30s)
     if (now - order.placedAt > 30000) {
       toRemove.push(i);
+      affectedMarkets.add(order.marketId);
       continue;
     }
     if (simulateOrderFill(order)) {
       toRemove.push(i);
+      affectedMarkets.add(order.marketId);
       processOrderFill(order).catch((err) =>
         logger.error({ err }, "Fill processing error")
       );
@@ -348,6 +384,15 @@ function checkFills(): void {
   // Remove filled/expired orders (reverse to preserve indices)
   for (let i = toRemove.length - 1; i >= 0; i--) {
     pendingOrders.splice(toRemove[i], 1);
+  }
+
+  // EVENT-DRIVEN: for each affected market, check if all its orders are now gone
+  // If yes → trigger Claude re-analysis immediately (subject to 45s cooldown)
+  for (const marketId of affectedMarkets) {
+    const hasOpenOrders = pendingOrders.some((o) => o.marketId === marketId);
+    if (!hasOpenOrders) {
+      scheduleMarketReanalysis(marketId);
+    }
   }
 
   broadcast("status", getStatus());
@@ -373,6 +418,8 @@ export function getStatus() {
     fillsPerSecond: botState.fillsPerSecond,
     spread,
     inventory,
+    totalTokensUsed: botState.totalTokensUsed,
+    claudeCallsTotal: botState.claudeCallsTotal,
   };
 }
 
@@ -381,9 +428,15 @@ export async function startBot(): Promise<void> {
 
   botState.running = true;
   botState.startedAt = new Date().toISOString();
+  botState.totalTokensUsed = 0;
+  botState.claudeCallsTotal = 0;
   sessionStartBalance = botState.balance; // record balance at session start for kill switch
 
-  await addLog("INFO", `🚀 Trading bot started — market making mode active | Balance: $${botState.balance.toFixed(2)} | Kill switch at: $${(botState.balance * 0.8).toFixed(2)}`, null);
+  // Reset event-driven tracking
+  marketAnalyzing.clear();
+  marketLastAnalyzed.clear();
+
+  await addLog("INFO", `🚀 Trading bot started — event-driven AI mode | Balance: $${botState.balance.toFixed(2)} | Kill switch at: $${(botState.balance * 0.8).toFixed(2)}`, null);
   broadcast("status", getStatus());
 
   // Market price tick every 1s
@@ -398,12 +451,12 @@ export async function startBot(): Promise<void> {
     })));
   }, 1000);
 
-  // Fill check every 300ms
+  // Fill check every 300ms — also triggers Claude per-market when orders clear
   fillCheckInterval = setInterval(checkFills, 300);
 
-  // Continuous AI loop — analyzes ALL markets in parallel, restarts immediately after each cycle
-  runAIAnalysisContinuous().catch((err) =>
-    logger.error({ err }, "AI continuous loop crashed")
+  // Initial analysis seeds all markets; after that Claude fires per-market on fill events
+  runInitialAnalysis().catch((err) =>
+    logger.error({ err }, "Initial analysis crashed")
   );
 
   await saveBotState();

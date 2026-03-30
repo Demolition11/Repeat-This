@@ -21,6 +21,8 @@ export interface BotStatus {
   fillsPerSecond: number;
   spread: number;
   inventory: number;
+  totalTokensUsed: number;
+  claudeCallsTotal: number;
 }
 
 export interface BotActionResponse {

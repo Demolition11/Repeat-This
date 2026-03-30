@@ -12,6 +12,7 @@ export interface AIDecision {
   ask: number | null;
   size: number | null;
   confidence: number;
+  tokensUsed: number;
 }
 
 export async function analyzeMarket(market: Market): Promise<AIDecision> {
@@ -71,9 +72,11 @@ Respond ONLY with valid JSON (no markdown, no code blocks):
   try {
     const message = await anthropic.messages.create({
       model: "claude-sonnet-4-6",
-      max_tokens: 8192,
+      max_tokens: 512,
       messages: [{ role: "user", content: prompt }],
     });
+
+    const tokensUsed = (message.usage?.input_tokens ?? 0) + (message.usage?.output_tokens ?? 0);
 
     const text =
       message.content[0].type === "text" ? message.content[0].text : "{}";
@@ -111,8 +114,11 @@ Respond ONLY with valid JSON (no markdown, no code blocks):
         ask: null,
         size: null,
         confidence: 0,
+        tokensUsed,
       };
     }
+
+    decision.tokensUsed = tokensUsed;
 
     // Save analysis to DB
     await db.insert(marketAnalysisTable).values({
@@ -128,7 +134,7 @@ Respond ONLY with valid JSON (no markdown, no code blocks):
 
     await addLog(
       "AI",
-      `[Claude] ${market.question.slice(0, 50)}... → ${decision.action} (confidence: ${(decision.confidence * 100).toFixed(0)}%)`,
+      `[Claude] ${market.question.slice(0, 50)}... → ${decision.action} (confidence: ${(decision.confidence * 100).toFixed(0)}%) [${tokensUsed}tk]`,
       decision.reasoning
     );
 
@@ -142,6 +148,7 @@ Respond ONLY with valid JSON (no markdown, no code blocks):
       ask: null,
       size: null,
       confidence: 0,
+      tokensUsed: 0,
     };
   }
 }

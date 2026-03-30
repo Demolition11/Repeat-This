@@ -30,6 +30,8 @@ export const GetBotStatusResponse = zod.object({
   fillsPerSecond: zod.number(),
   spread: zod.number(),
   inventory: zod.number(),
+  totalTokensUsed: zod.number(),
+  claudeCallsTotal: zod.number(),
 });
 
 /**

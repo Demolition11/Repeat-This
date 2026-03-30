@@ -214,6 +214,10 @@ components:
           type: number
         inventory:
           type: integer
+        totalTokensUsed:
+          type: integer
+        claudeCallsTotal:
+          type: integer
       required:
         - running
         - startedAt
@@ -226,6 +230,8 @@ components:
         - fillsPerSecond
         - spread
         - inventory
+        - totalTokensUsed
+        - claudeCallsTotal
     BotActionResponse:
       type: object
       properties:
