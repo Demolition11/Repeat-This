@@ -114,13 +114,20 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
   if (!market) return;
 
   const currentPrice = order.outcome === "YES" ? market.yesPrice : market.noPrice;
-  const pnl = order.side === "ASK"
+
+  // Market-making P&L (mark-to-market):
+  // BID fill: we bought at order.price. Profit if currentPrice > order.price (price rose after we bought)
+  // ASK fill: we sold at order.price. Profit if order.price > currentPrice (we sold high)
+  const pnl = order.side === "BID"
     ? (currentPrice - order.price) * order.size
     : (order.price - currentPrice) * order.size;
 
-  const cost = order.side === "BID" ? order.price * order.size : 0;
-  const revenue = order.side === "ASK" ? currentPrice * order.size : 0;
-  const netCash = revenue - cost;
+  // Cash flow:
+  // BID: we spent order.price * size to acquire shares
+  // ASK: we received order.price * size from selling shares
+  const netCash = order.side === "BID"
+    ? -order.price * order.size
+    : +order.price * order.size;
 
   botState.balance += netCash;
   botState.totalTrades += 1;
@@ -279,14 +286,17 @@ async function runAIAnalysisContinuous(): Promise<void> {
   }
 }
 
+let sessionStartBalance: number | null = null;
+
 async function checkKillSwitch(): Promise<void> {
-  // KILL SWITCH: stop real bot if balance drops below 80% of starting $10,000
-  const KILL_FLOOR = 8000;
+  if (!sessionStartBalance) return;
+  // KILL SWITCH: stop if balance drops more than 20% from session start balance
+  const KILL_FLOOR = sessionStartBalance * 0.80;
   if (botState.balance < KILL_FLOOR && botState.running) {
-    logger.warn({ balance: botState.balance }, "Kill switch triggered — stopping bot");
+    logger.warn({ balance: botState.balance, floor: KILL_FLOOR }, "Kill switch triggered — stopping bot");
     await addLog(
       "WARN",
-      `🛑 KILL SWITCH ACTIVATED — balance $${botState.balance.toFixed(2)} dropped below $${KILL_FLOOR} (20% drawdown limit). Bot stopped automatically.`,
+      `🛑 KILL SWITCH ACTIVATED — balance $${botState.balance.toFixed(2)} dropped below $${KILL_FLOOR.toFixed(2)} (20% from session start $${sessionStartBalance.toFixed(2)}). Bot stopped.`,
       null
     );
     await stopBot();
@@ -361,8 +371,9 @@ export async function startBot(): Promise<void> {
 
   botState.running = true;
   botState.startedAt = new Date().toISOString();
+  sessionStartBalance = botState.balance; // record balance at session start for kill switch
 
-  await addLog("INFO", "🚀 Trading bot started — market making mode active", null);
+  await addLog("INFO", `🚀 Trading bot started — market making mode active | Balance: $${botState.balance.toFixed(2)} | Kill switch at: $${(botState.balance * 0.8).toFixed(2)}`, null);
   broadcast("status", getStatus());
 
   // Market price tick every 1s
