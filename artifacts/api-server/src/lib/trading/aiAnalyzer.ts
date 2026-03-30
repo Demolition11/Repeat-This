@@ -71,11 +71,19 @@ export async function analyzeMarket(market: Market): Promise<AIDecision> {
   const marketHistory = await getMarketHistory(market.id);
 
   const hasLiveData = market.liveBid !== undefined && market.liveAsk !== undefined;
+  const realSpread = hasLiveData ? market.liveAsk! - market.liveBid! : null;
   const liveDataSection = hasLiveData
     ? `\nREAL ORDER BOOK (live from Polymarket CLOB):
-Best bid: ${market.liveBid!.toFixed(3)} | Best ask: ${market.liveAsk!.toFixed(3)} | Real spread: ${((market.liveAsk! - market.liveBid!) * 100).toFixed(1)}¢
-Place your bid slightly below best bid and ask slightly above best ask to stay competitive.`
-    : "";
+Best bid: ${market.liveBid!.toFixed(3)} | Best ask: ${market.liveAsk!.toFixed(3)} | Real spread: ${(realSpread! * 100).toFixed(1)}¢
+
+CRITICAL FILL RULES (paper trading with realistic mechanics):
+- Orders only fill when market price CROSSES your order price.
+- To get filled you must post INSIDE the real spread:
+    Your bid must be ≥ ${market.liveBid!.toFixed(3)} (at or above best bid to compete)
+    Your ask must be ≤ ${market.liveAsk!.toFixed(3)} (at or below best ask to compete)
+- Polymarket charges 2% fee per fill. You need spread ≥ 4¢ just to break even.
+- If real spread ≤ 4¢ (${(realSpread! * 100).toFixed(1)}¢): SKIP — not worth it after fees.`
+    : `\nNO LIVE ORDER BOOK: Use midpoint ±3¢ as bid/ask. Need spread ≥4¢ after 2% fees.`;
 
   // All prices as proportions 0.00-1.00 (NOT cents) for clarity
   const prompt = `You are an automated market maker on a prediction market (like Polymarket).
@@ -100,17 +108,20 @@ Decide whether to post market-making bid+ask orders.
 
 POST_ORDERS when:
 - Price is between 0.10 and 0.90 (not near resolution)
-- There is meaningful liquidity
-- Volatility is moderate
-- My recent trading history on this market is profitable or neutral
+- Real spread is > 4¢ (enough margin after 2% fee per side)
+- Your bid/ask fits INSIDE the real CLOB spread (otherwise orders won't fill)
+- Volatility suggests price will cross your orders
 
 SKIP when:
-- Price is near 0 or 1 (near resolution, risky)
-- Very low volume/liquidity
-- My recent trading history on this market shows consistent losses (negative avg PnL)
+- Price is near 0 or 1 (near resolution)
+- Real spread ≤ 4¢ (not profitable after fees)
+- Very low volume — orders won't get hit
+- Recent trading history shows consistent losses on this market
 
-If this market has been consistently losing recently, widen the spread or SKIP to reduce risk.
-If this market has been profitable, consider tightening spread slightly to capture more volume.
+KEY: Your orders only fill when the market price CROSSES them.
+Post bid close to (but ≥) the real best bid, ask close to (but ≤) the real best ask.
+Tighter spread = more fills but less profit per fill. 
+Wider spread = fewer fills but more profit when filled.
 
 Respond ONLY with valid JSON (no markdown, no code blocks):
 {

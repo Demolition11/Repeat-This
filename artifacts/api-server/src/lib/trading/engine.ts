@@ -119,9 +119,27 @@ function simulateOrderFill(order: PendingOrder): boolean {
   const market = getMarket(order.marketId);
   if (!market) return false;
   const currentPrice = order.outcome === "YES" ? market.yesPrice : market.noPrice;
-  const priceDiff = Math.abs(currentPrice - order.price);
-  const fillProb = Math.max(0, 0.7 - priceDiff * 10);
-  return Math.random() < fillProb;
+
+  // PRIMARY: price crossing — the only reliable fill signal.
+  // BID fills when market price falls TO or BELOW our bid (seller hits us).
+  // ASK fills when market price rises TO or ABOVE our ask (buyer hits us).
+  if (order.side === "BID" && currentPrice <= order.price) return true;
+  if (order.side === "ASK" && currentPrice >= order.price) return true;
+
+  // SECONDARY: passive order-flow fills from real market participants.
+  // Only realistic when our order is very close to the current price (within 3¢).
+  // Higher-volume markets attract more random flow.
+  const gap = order.side === "BID"
+    ? order.price - currentPrice   // how far our bid is below market
+    : currentPrice - order.price;  // how far our ask is above market
+
+  if (gap > 0.03) return false; // too far away, ignore
+
+  const closeness = Math.max(0, 1 - gap / 0.03);                       // 0→1 as gap→0
+  const volumeFactor = Math.min(1, (market.volume || 50_000) / 500_000); // 0→1
+  const passiveProb = 0.0005 * closeness * (0.5 + volumeFactor);        // max ~0.075% per 300ms
+
+  return Math.random() < passiveProb;
 }
 
 async function processOrderFill(order: PendingOrder): Promise<void> {
@@ -130,24 +148,28 @@ async function processOrderFill(order: PendingOrder): Promise<void> {
 
   const currentPrice = order.outcome === "YES" ? market.yesPrice : market.noPrice;
 
-  // Realistic market-making P&L:
-  // After a fill, price doesn't freeze — it continues to move.
-  // We simulate a random exit price with ~5% volatility to model:
-  //   - Adverse selection (30% chance informed counterparty moves price against us)
-  //   - Normal random walk (70% chance spread is captured)
-  // This gives a realistic ~70-75% win rate instead of an artificial 100%.
+  // Realistic market-making P&L with adverse selection + Polymarket 2% fee:
+  //
+  // 1. Adverse selection: 30% chance the counterparty is informed and
+  //    price continues moving AGAINST our position after the fill.
+  // 2. Normal case (70%): we capture the spread as intended.
+  // 3. Polymarket fee: 2% of notional, always subtracted.
   const isAdverseSelection = Math.random() < 0.30;
   const direction = isAdverseSelection ? -1 : 1;
-  const volatility = 0.04 + Math.random() * 0.04; // 4–8% price movement
+  const volatility = 0.03 + Math.random() * 0.04; // 3–7% price movement post-fill
   const priceShift = direction * volatility * (order.side === "BID" ? 1 : -1);
   const exitPrice = Math.max(0.01, Math.min(0.99, currentPrice + priceShift));
 
-  const pnl = order.side === "BID"
+  const grossPnl = order.side === "BID"
     ? (exitPrice - order.price) * order.size
     : (order.price - exitPrice) * order.size;
 
-  // Balance impact = the realized PnL on this fill
-  // Positive PnL → balance up, negative PnL → balance down
+  // Polymarket charges ~2% of trade notional as fee (taker side)
+  const POLYMARKET_FEE = 0.02;
+  const fee = order.price * order.size * POLYMARKET_FEE;
+  const pnl = grossPnl - fee;
+
+  // Balance impact = net PnL after fees
   botState.balance += pnl;
   botState.totalTrades += 1;
   botState.totalPnl += pnl;
