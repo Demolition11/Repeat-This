@@ -129,6 +129,24 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/BotLog"
+  /bot/simulate:
+    post:
+      operationId: runSimulation
+      tags: [bot]
+      summary: Run fast paper trading simulation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SimulationRequest"
+      responses:
+        "200":
+          description: Simulation results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimulationResult"
   /bot/analysis:
     get:
       operationId: getAnalysis
@@ -346,3 +364,51 @@ components:
         - size
         - confidence
         - timestamp
+    SimulationRequest:
+      type: object
+      properties:
+        trades:
+          type: integer
+          default: 1000
+      required:
+        - trades
+    SimulationResult:
+      type: object
+      properties:
+        totalTrades:
+          type: integer
+        wins:
+          type: integer
+        losses:
+          type: integer
+        winRate:
+          type: number
+        totalPnl:
+          type: number
+        finalBalance:
+          type: number
+        maxDrawdown:
+          type: number
+        sharpe:
+          type: number
+        avgTradeSize:
+          type: number
+        bestTrade:
+          type: number
+        worstTrade:
+          type: number
+        durationMs:
+          type: integer
+      required:
+        - totalTrades
+        - wins
+        - losses
+        - winRate
+        - totalPnl
+        - finalBalance
+        - maxDrawdown
+        - sharpe
+        - avgTradeSize
+        - bestTrade
+        - worstTrade
+        - durationMs

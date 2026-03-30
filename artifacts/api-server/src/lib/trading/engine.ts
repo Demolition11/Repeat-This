@@ -279,8 +279,26 @@ async function runAIAnalysisContinuous(): Promise<void> {
   }
 }
 
+async function checkKillSwitch(): Promise<void> {
+  // KILL SWITCH: stop real bot if balance drops below 80% of starting $10,000
+  const KILL_FLOOR = 8000;
+  if (botState.balance < KILL_FLOOR && botState.running) {
+    logger.warn({ balance: botState.balance }, "Kill switch triggered — stopping bot");
+    await addLog(
+      "WARN",
+      `🛑 KILL SWITCH ACTIVATED — balance $${botState.balance.toFixed(2)} dropped below $${KILL_FLOOR} (20% drawdown limit). Bot stopped automatically.`,
+      null
+    );
+    await stopBot();
+    broadcast("status", getStatus());
+  }
+}
+
 function checkFills(): void {
   if (!botState.running) return;
+
+  // Async kill switch check (non-blocking)
+  checkKillSwitch().catch((err) => logger.error({ err }, "Kill switch error"));
 
   // Reset fills/s counter
   const now = Date.now();

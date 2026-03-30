@@ -8,12 +8,14 @@ import {
   useGetPositions,
   useStartBot,
   useStopBot,
+  useRunSimulation,
   getGetBotStatusQueryKey
 } from "@workspace/api-client-react";
+import type { SimulationResult } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AreaChart, Area, ResponsiveContainer, YAxis, Tooltip, XAxis } from "recharts";
 import { format } from "date-fns";
-import { Activity, Power, Square, Terminal, Cpu, Target, Database, BarChart2 } from "lucide-react";
+import { Activity, Power, Square, Terminal, Cpu, Target, Database, BarChart2, Zap, X } from "lucide-react";
 import { useTradingWebSocket } from "@/hooks/use-trading-ws";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -114,12 +116,25 @@ export default function Dashboard() {
   const { data: positions = [] } = useGetPositions({ query: { refetchInterval: 5000 } });
   const { data: analysis = [] } = useGetAnalysis({ query: { refetchInterval: 10000 } });
 
+  // Simulation state
+  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
+  const [showSimResult, setShowSimResult] = useState(false);
+
   // Mutations
   const { mutate: startBot, isPending: isStarting } = useStartBot({
     mutation: { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() }) }
   });
   const { mutate: stopBot, isPending: isStopping } = useStopBot({
     mutation: { onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() }) }
+  });
+  const { mutate: runSimulation, isPending: isSimulating } = useRunSimulation({
+    mutation: {
+      onSuccess: (data) => {
+        setSimResult(data);
+        setShowSimResult(true);
+        queryClient.invalidateQueries({ queryKey: getGetBotStatusQueryKey() });
+      }
+    }
   });
 
   const pnlHistory = usePnlHistory(status?.pnl);
@@ -161,6 +176,19 @@ export default function Dashboard() {
             </span>
           </div>
 
+          {!isRunning && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => runSimulation({ trades: 1000 })}
+              disabled={isSimulating || isRunning}
+              className="font-bold gap-2 border-yellow-500/40 text-yellow-400 hover:bg-yellow-500/10 hover:border-yellow-400 hidden sm:flex"
+            >
+              <Zap className={cn("w-4 h-4", isSimulating && "animate-spin")} />
+              {isSimulating ? "SIMULATING..." : "SIM 1000"}
+            </Button>
+          )}
+
           {isRunning ? (
             <Button variant="destructive" size="sm" onClick={() => stopBot()} disabled={isStopping} className="font-bold tracking-widest gap-2">
               <Square className="w-4 h-4 fill-current" />
@@ -174,6 +202,70 @@ export default function Dashboard() {
           )}
         </div>
       </header>
+
+      {/* SIMULATION RESULTS OVERLAY */}
+      {showSimResult && simResult && (
+        <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-4" onClick={() => setShowSimResult(false)}>
+          <div className="border border-yellow-500/60 bg-background max-w-lg w-full p-6 font-mono relative box-glow" onClick={e => e.stopPropagation()}>
+            <button className="absolute top-3 right-3 text-muted-foreground hover:text-foreground" onClick={() => setShowSimResult(false)}>
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-2 mb-5">
+              <Zap className="w-5 h-5 text-yellow-400" />
+              <span className="text-yellow-400 font-bold tracking-widest text-sm">SIMULATION_COMPLETE</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs mb-5">
+              <div className="border border-border bg-secondary/30 p-3">
+                <div className="text-muted-foreground mb-1">TOTAL TRADES</div>
+                <div className="text-2xl font-bold text-primary text-glow">{simResult.totalTrades.toLocaleString()}</div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-3">
+                <div className="text-muted-foreground mb-1">TOTAL P&L</div>
+                <div className={cn("text-2xl font-bold", simResult.totalPnl >= 0 ? "text-primary text-glow" : "text-destructive text-glow-red")}>
+                  {simResult.totalPnl >= 0 ? "+" : ""}{simResult.totalPnl.toFixed(2)}$
+                </div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-3">
+                <div className="text-muted-foreground mb-1">WIN RATE</div>
+                <div className={cn("text-xl font-bold", simResult.winRate >= 0.5 ? "text-primary" : "text-warning")}>
+                  {(simResult.winRate * 100).toFixed(1)}%
+                </div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-3">
+                <div className="text-muted-foreground mb-1">FINAL BALANCE</div>
+                <div className="text-xl font-bold text-foreground">${simResult.finalBalance.toFixed(2)}</div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-3">
+                <div className="text-muted-foreground mb-1">SHARPE RATIO</div>
+                <div className={cn("text-xl font-bold", simResult.sharpe >= 1 ? "text-primary" : "text-muted-foreground")}>
+                  {simResult.sharpe.toFixed(3)}
+                </div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-3">
+                <div className="text-muted-foreground mb-1">MAX DRAWDOWN</div>
+                <div className={cn("text-xl font-bold", simResult.maxDrawdown < 0.1 ? "text-primary" : "text-destructive")}>
+                  {(simResult.maxDrawdown * 100).toFixed(1)}%
+                </div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-3">
+                <div className="text-muted-foreground mb-1">BEST TRADE</div>
+                <div className="text-xl font-bold text-primary">+${simResult.bestTrade.toFixed(2)}</div>
+              </div>
+              <div className="border border-border bg-secondary/30 p-3">
+                <div className="text-muted-foreground mb-1">WORST TRADE</div>
+                <div className="text-xl font-bold text-destructive">${simResult.worstTrade.toFixed(2)}</div>
+              </div>
+            </div>
+
+            <div className="text-[10px] text-muted-foreground border-t border-border pt-3 flex justify-between">
+              <span>Wins: {simResult.wins} / Losses: {simResult.losses}</span>
+              <span>Completed in {simResult.durationMs}ms</span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MAIN LAYOUT */}
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden p-2 gap-2">

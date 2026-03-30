@@ -9,6 +9,7 @@ import {
 import { desc } from "drizzle-orm";
 import { startBot, stopBot, getStatus } from "../lib/trading/engine.js";
 import { getMarkets } from "../lib/trading/markets.js";
+import { runFastSimulation } from "../lib/trading/simulator.js";
 import {
   GetBotStatusResponse,
   StartBotResponse,
@@ -18,6 +19,8 @@ import {
   GetPositionsResponse,
   GetBotLogsResponse,
   GetAnalysisResponse,
+  RunSimulationBody,
+  RunSimulationResponse,
 } from "@workspace/api-zod";
 
 const router: IRouter = Router();
@@ -117,6 +120,12 @@ router.get("/bot/analysis", async (_req, res) => {
       }))
     )
   );
+});
+
+router.post("/bot/simulate", async (req, res) => {
+  const { trades } = RunSimulationBody.parse(req.body);
+  const result = await runFastSimulation(trades);
+  res.json(RunSimulationResponse.parse(result));
 });
 
 export default router;

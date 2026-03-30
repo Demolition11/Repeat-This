@@ -119,6 +119,30 @@ export const GetBotLogsResponseItem = zod.object({
 export const GetBotLogsResponse = zod.array(GetBotLogsResponseItem);
 
 /**
+ * @summary Run fast paper trading simulation
+ */
+export const runSimulationBodyTradesDefault = 1000;
+
+export const RunSimulationBody = zod.object({
+  trades: zod.number().default(runSimulationBodyTradesDefault),
+});
+
+export const RunSimulationResponse = zod.object({
+  totalTrades: zod.number(),
+  wins: zod.number(),
+  losses: zod.number(),
+  winRate: zod.number(),
+  totalPnl: zod.number(),
+  finalBalance: zod.number(),
+  maxDrawdown: zod.number(),
+  sharpe: zod.number(),
+  avgTradeSize: zod.number(),
+  bestTrade: zod.number(),
+  worstTrade: zod.number(),
+  durationMs: zod.number(),
+});
+
+/**
  * @summary Get latest Claude AI market analysis entries
  */
 export const GetAnalysisResponseItem = zod.object({

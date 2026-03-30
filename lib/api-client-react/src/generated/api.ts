@@ -26,11 +26,13 @@ import type {
   Market,
   MarketAnalysis,
   Position,
+  SimulationRequest,
+  SimulationResult,
   Trade,
 } from "./api.schemas";
 
 import { customFetch } from "../custom-fetch";
-import type { ErrorType } from "../custom-fetch";
+import type { ErrorType, BodyType } from "../custom-fetch";
 
 type AwaitedInput<T> = PromiseLike<T> | T;
 
@@ -686,6 +688,92 @@ export function useGetBotLogs<
 
   return { ...query, queryKey: queryOptions.queryKey };
 }
+
+/**
+ * @summary Run fast paper trading simulation
+ */
+export const getRunSimulationUrl = () => {
+  return `/api/bot/simulate`;
+};
+
+export const runSimulation = async (
+  simulationRequest: SimulationRequest,
+  options?: RequestInit,
+): Promise<SimulationResult> => {
+  return customFetch<SimulationResult>(getRunSimulationUrl(), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(simulationRequest),
+  });
+};
+
+export const getRunSimulationMutationOptions = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof runSimulation>>,
+    TError,
+    { data: BodyType<SimulationRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof runSimulation>>,
+  TError,
+  { data: BodyType<SimulationRequest> },
+  TContext
+> => {
+  const mutationKey = ["runSimulation"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof runSimulation>>,
+    { data: BodyType<SimulationRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return runSimulation(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RunSimulationMutationResult = NonNullable<
+  Awaited<ReturnType<typeof runSimulation>>
+>;
+export type RunSimulationMutationBody = BodyType<SimulationRequest>;
+export type RunSimulationMutationError = ErrorType<unknown>;
+
+/**
+ * @summary Run fast paper trading simulation
+ */
+export const useRunSimulation = <
+  TError = ErrorType<unknown>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof runSimulation>>,
+    TError,
+    { data: BodyType<SimulationRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof runSimulation>>,
+  TError,
+  { data: BodyType<SimulationRequest> },
+  TContext
+> => {
+  return useMutation(getRunSimulationMutationOptions(options));
+};
 
 /**
  * @summary Get latest Claude AI market analysis entries

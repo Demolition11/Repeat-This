@@ -15,4 +15,6 @@ export * from "./healthStatus";
 export * from "./market";
 export * from "./marketAnalysis";
 export * from "./position";
+export * from "./simulationRequest";
+export * from "./simulationResult";
 export * from "./trade";

@@ -83,6 +83,25 @@ export interface MarketAnalysis {
   timestamp: string;
 }
 
+export interface SimulationRequest {
+  trades: number;
+}
+
+export interface SimulationResult {
+  totalTrades: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  totalPnl: number;
+  finalBalance: number;
+  maxDrawdown: number;
+  sharpe: number;
+  avgTradeSize: number;
+  bestTrade: number;
+  worstTrade: number;
+  durationMs: number;
+}
+
 export type GetTradesParams = {
   limit?: number;
 };
