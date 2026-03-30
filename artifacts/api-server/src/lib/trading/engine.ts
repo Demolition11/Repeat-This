@@ -12,6 +12,45 @@ import { batchProcess } from "@workspace/integrations-anthropic-ai/batch";
 import { addLog } from "./logger.js";
 import { broadcast } from "./wsManager.js";
 import { logger } from "../logger.js";
+import {
+  placeRealOrder,
+  fetchRealBalance,
+  getConfigStatus as getRealTraderStatus,
+} from "../polymarket/realTrader.js";
+
+// ── Real order tracking (live CLOB orders, not simulation) ────────────────────
+interface RealOrderRecord {
+  orderId: string;
+  marketId: string;
+  tokenId: string;
+  side: "BUY" | "SELL";
+  price: number;
+  size: number;
+  placedAt: number;
+}
+
+let realTradingEnabled = false;
+const realOrdersTracked = new Map<string, RealOrderRecord>(); // orderId → record
+
+export function enableRealTrading(): { success: boolean; message: string } {
+  const status = getRealTraderStatus();
+  if (!status.configured) {
+    return { success: false, message: "Wallet not configured. POST /api/bot/wallet/configure first." };
+  }
+  realTradingEnabled = true;
+  logger.info({ address: status.address }, "Real trading ENABLED — orders will be sent to Polymarket CLOB");
+  return { success: true, message: `Real trading enabled. Wallet: ${status.address}` };
+}
+
+export function disableRealTrading(): void {
+  realTradingEnabled = false;
+  realOrdersTracked.clear();
+  logger.info("Real trading DISABLED — back to paper simulation");
+}
+
+export function isRealTradingEnabled(): boolean {
+  return realTradingEnabled;
+}
 
 interface PendingOrder {
   marketId: string;
@@ -188,18 +227,31 @@ function simulateOrderFill(order: PendingOrder): boolean {
   if (order.side === "BID" && currentPrice <= order.price) return true;
   if (order.side === "ASK" && currentPrice >= order.price) return true;
 
-  // SECONDARY: passive order-flow fills from real market participants.
-  // Only realistic when our order is very close to the current price (within 3¢).
-  // Higher-volume markets attract more random flow.
+  // SECONDARY: realistic order-flow simulation for orders placed INSIDE the real spread.
+  //
+  // When our order sits between the real best-bid and best-ask it is "first in queue"
+  // and real market participants will hit it as they arrive.  The rate scales with
+  // how aggressively we're inside the spread (0 = at edge, 1 = at midpoint)
+  // and with market volume (more traffic = more fills).
   const gap = order.side === "BID"
-    ? order.price - currentPrice   // how far our bid is below market
-    : currentPrice - order.price;  // how far our ask is above market
+    ? order.price - currentPrice   // positive = our bid is below market (passive)
+    : currentPrice - order.price;  // positive = our ask is above market (passive)
 
-  if (gap > 0.03) return false; // too far away, ignore
+  if (gap > 0.05) return false; // more than 5¢ away — virtually no fill chance
 
-  const closeness = Math.max(0, 1 - gap / 0.03);                       // 0→1 as gap→0
-  const volumeFactor = Math.min(1, (market.volume || 50_000) / 500_000); // 0→1
-  const passiveProb = 0.0005 * closeness * (0.5 + volumeFactor);        // max ~0.075% per 300ms
+  // Boost when order is INSIDE the real spread (between liveBid and liveAsk)
+  const liveBid = market.liveBid ?? currentPrice - 0.03;
+  const liveAsk = market.liveAsk ?? currentPrice + 0.03;
+  const insideSpread =
+    (order.side === "BID" && order.price >= liveBid) ||
+    (order.side === "ASK" && order.price <= liveAsk);
+
+  const closeness    = Math.max(0, 1 - gap / 0.05);                        // 0→1
+  const volumeFactor = Math.min(1, (market.volume || 50_000) / 300_000);   // 0→1
+  const spreadBoost  = insideSpread ? 4.0 : 1.0;                           // 4× if inside spread
+
+  // Base: ~0.05% per 300ms at midpoint on high-volume market (inside spread = ~0.2%)
+  const passiveProb = 0.0005 * closeness * (0.5 + volumeFactor) * spreadBoost;
 
   return Math.random() < passiveProb;
 }
@@ -360,21 +412,35 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
       decision.ask !== null &&
       decision.size !== null
     ) {
-      // ── Post-validation: enforce minimum spread even if Claude ignored it ──
+      // ── Post-validation 1: liquidity-weighted minimum spread ──────────────
+      // Low-liquidity markets (<$50k) have wider adverse selection risk →
+      // require a wider spread to stay profitable.
+      const liquidity = market.liquidity ?? 100_000;
+      const minSpread = liquidity < 50_000 ? 0.10 : liquidity < 150_000 ? 0.08 : 0.06;
+
       const chosenSpread = decision.ask - decision.bid;
-      if (chosenSpread < 0.06) {
+      if (chosenSpread < minSpread) {
         await addLog(
           "WARN",
-          `Claude chose spread ${(chosenSpread * 100).toFixed(1)}¢ < 6¢ minimum — overriding to SKIP`,
+          `Spread ${(chosenSpread * 100).toFixed(1)}¢ < ${(minSpread * 100).toFixed(0)}¢ min (liq=$${(liquidity / 1000).toFixed(0)}k) — SKIP`,
           `bid=${decision.bid.toFixed(3)} ask=${decision.ask.toFixed(3)}`
         );
         setTimeout(() => scheduleMarketReanalysis(market.id), MIN_REANALYZE_MS + 500);
         return;
       }
 
-      // ── Improvement 3: Confidence-scaled position sizing ──────────────────
-      // Risk budget scales with Claude's confidence: 0.7% (low) → 2.5% (high).
-      // This concentrates capital where the model is most certain.
+      // ── Cancel any stale orders for this market before placing fresh ones ─
+      // Prevents stale-price order accumulation; ensures we always trade at the
+      // latest prices that Claude just analyzed.
+      const cancelledCount = pendingOrders.filter(o => o.marketId === market.id).length;
+      for (let i = pendingOrders.length - 1; i >= 0; i--) {
+        if (pendingOrders[i].marketId === market.id) pendingOrders.splice(i, 1);
+      }
+      if (cancelledCount > 0) {
+        await addLog("INFO", `Cancelled ${cancelledCount} stale order(s) for ${market.question.slice(0, 35)} — replacing with fresh analysis`, null);
+      }
+
+      // ── Confidence-scaled position sizing ─────────────────────────────────
       const confidence = decision.confidence ?? 0.5;
       let riskFraction: number;
       if (confidence >= 0.85)      riskFraction = 0.025; // high confidence → 2.5%
@@ -387,9 +453,10 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
       const scaledSize = Math.min(decision.size, maxSizeByBalance);
 
       // ── Momentum filter: only post safe side ─────────────────────────────
-      const placeBid = momentum !== "down";  // skip BID in downtrend (informed sellers)
-      const placeAsk = momentum !== "up";    // skip ASK in uptrend  (informed buyers)
+      const placeBid = momentum !== "down";
+      const placeAsk = momentum !== "up";
 
+      const now2 = Date.now();
       if (placeBid) {
         pendingOrders.push({
           marketId: market.id,
@@ -397,7 +464,7 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
           outcome: "YES",
           price: decision.bid,
           size: scaledSize,
-          placedAt: Date.now(),
+          placedAt: now2,
         });
       }
       if (placeAsk) {
@@ -407,17 +474,43 @@ async function analyzeAndPlaceOrders(market: ReturnType<typeof getMarkets>[0]): 
           outcome: "YES",
           price: decision.ask,
           size: scaledSize,
-          placedAt: Date.now(),
+          placedAt: now2,
         });
       }
 
       const sideNote = momentum === "sideways" ? "BID+ASK"
-        : momentum === "up" ? "BID only (↑ trend)"
-        : "ASK only (↓ trend)";
+        : momentum === "up" ? "BID only (↑)"
+        : "ASK only (↓)";
+
+      // ── Real trading dispatch ─────────────────────────────────────────────
+      // When real trading is enabled AND we have a live tokenId, send real orders
+      // to Polymarket CLOB in addition to the paper simulation.
+      if (realTradingEnabled && market.yesTokenId) {
+        const realSides: Array<{ side: "BUY" | "SELL"; price: number }> = [];
+        if (placeBid) realSides.push({ side: "BUY",  price: decision.bid! });
+        if (placeAsk) realSides.push({ side: "SELL", price: decision.ask! });
+
+        // Fire real orders async — don't block the engine cycle
+        for (const { side, price } of realSides) {
+          placeRealOrder({
+            tokenId: market.yesTokenId,
+            side,
+            price,
+            size: scaledSize,
+          }).then(result => {
+            if (result.success) {
+              addLog("INFO", `🟢 REAL ORDER placed: ${side} ${scaledSize}sh @ ${(price * 100).toFixed(1)}¢ — orderId: ${result.orderId?.slice(0, 12)}…`, null).catch(() => {});
+            } else {
+              addLog("WARN", `🔴 REAL ORDER failed: ${side} ${scaledSize}sh @ ${(price * 100).toFixed(1)}¢ — ${result.errorMsg}`, null).catch(() => {});
+            }
+          }).catch(err => logger.error({ err }, "Real order dispatch error"));
+        }
+      }
+
       await addLog(
         "INFO",
-        `Orders: ${sideNote} @ ${(decision.bid * 100).toFixed(1)}¢/${(decision.ask * 100).toFixed(1)}¢ × ${scaledSize}sh (conf=${confidence.toFixed(2)}, risk=${(riskFraction * 100).toFixed(1)}%)`,
-        `Spread: ${((decision.ask - decision.bid) * 100).toFixed(1)}¢ | Tokens: ${botState.totalTokensUsed.toLocaleString()} total`
+        `Orders: ${sideNote} @ ${(decision.bid * 100).toFixed(1)}¢/${(decision.ask * 100).toFixed(1)}¢ × ${scaledSize}sh (conf=${confidence.toFixed(2)}, risk=${(riskFraction * 100).toFixed(1)}%, spread=${(chosenSpread * 100).toFixed(1)}¢)${realTradingEnabled ? " 🟢REAL" : ""}`,
+        `Liq=$${(liquidity / 1000).toFixed(0)}k minSpread=${(minSpread * 100).toFixed(0)}¢ | Tokens: ${botState.totalTokensUsed.toLocaleString()}`
       );
     }
 
@@ -535,8 +628,8 @@ function checkFills(): void {
   const toRemove: number[] = [];
   for (let i = 0; i < pendingOrders.length; i++) {
     const order = pendingOrders[i];
-    // Expire old orders (> 30s)
-    if (now - order.placedAt > 30000) {
+    // Expire old orders (> 90s) — give more time for slow-moving prediction markets
+    if (now - order.placedAt > 90_000) {
       toRemove.push(i);
       affectedMarkets.add(order.marketId);
       continue;

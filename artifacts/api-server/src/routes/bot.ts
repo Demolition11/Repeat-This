@@ -7,10 +7,17 @@ import {
   marketAnalysisTable,
 } from "@workspace/db";
 import { desc } from "drizzle-orm";
-import { startBot, stopBot, getStatus, resetBalance, enableLiveMode, disableLiveMode, getLiveMode } from "../lib/trading/engine.js";
+import { startBot, stopBot, getStatus, resetBalance, enableLiveMode, disableLiveMode, getLiveMode, enableRealTrading, disableRealTrading, isRealTradingEnabled } from "../lib/trading/engine.js";
 import { getMarkets } from "../lib/trading/markets.js";
 import { runFastSimulation } from "../lib/trading/simulator.js";
 import { runRealBacktest } from "../lib/polymarket/backtester.js";
+import {
+  setConfig,
+  getConfigStatus,
+  fetchRealBalance,
+  fetchRealPositions,
+  loadConfigFromEnv,
+} from "../lib/polymarket/realTrader.js";
 import {
   GetBotStatusResponse,
   StartBotResponse,
@@ -155,6 +162,73 @@ router.post("/bot/backtest-real", async (req, res) => {
   const { startBalance, historyDays } = RunRealBacktestBody.parse(req.body);
   const result = await runRealBacktest(startBalance ?? 10000, (historyDays ?? 30) as 7 | 30);
   res.json(RunRealBacktestResponse.parse(result));
+});
+
+// ── Real Wallet / Polymarket CLOB routes ─────────────────────────────────────
+
+/** Configure real Polymarket wallet credentials */
+router.post("/bot/wallet/configure", async (req, res) => {
+  const { privateKey, apiKey, apiSecret, apiPassphrase, funderAddress } = req.body as {
+    privateKey?: string;
+    apiKey?: string;
+    apiSecret?: string;
+    apiPassphrase?: string;
+    funderAddress?: string;
+  };
+
+  if (!privateKey || !apiKey || !apiSecret || !apiPassphrase || !funderAddress) {
+    return res.status(400).json({ success: false, message: "Missing required fields: privateKey, apiKey, apiSecret, apiPassphrase, funderAddress" });
+  }
+
+  const ok = setConfig({ privateKey, apiKey, apiSecret, apiPassphrase, funderAddress });
+  if (!ok) {
+    return res.status(400).json({ success: false, message: "Invalid private key — check format (0x…)" });
+  }
+
+  return res.json({ success: true, message: "Wallet configured", ...getConfigStatus() });
+});
+
+/** Get wallet configuration status (no secrets returned) */
+router.get("/bot/wallet/status", (_req, res) => {
+  const status = getConfigStatus();
+  res.json(status);
+});
+
+/** Reload credentials from environment variables */
+router.post("/bot/wallet/reload-env", (_req, res) => {
+  const ok = loadConfigFromEnv();
+  if (!ok) {
+    return res.status(400).json({ success: false, message: "Environment variables not set. Required: POLY_PRIVATE_KEY, POLY_API_KEY, POLY_API_SECRET, POLY_API_PASSPHRASE, POLY_FUNDER_ADDRESS" });
+  }
+  return res.json({ success: true, message: "Credentials loaded from environment", ...getConfigStatus() });
+});
+
+/** Fetch real USDC balance from Polymarket */
+router.get("/bot/wallet/balance", async (_req, res) => {
+  const status = getConfigStatus();
+  if (!status.configured) {
+    return res.status(400).json({ success: false, message: "Wallet not configured" });
+  }
+  try {
+    const balance = await fetchRealBalance();
+    return res.json({ success: true, balance, currency: "USDC" });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: String(err) });
+  }
+});
+
+/** Fetch real open positions from Polymarket */
+router.get("/bot/wallet/positions", async (_req, res) => {
+  const status = getConfigStatus();
+  if (!status.configured) {
+    return res.status(400).json({ success: false, message: "Wallet not configured" });
+  }
+  try {
+    const positions = await fetchRealPositions();
+    return res.json({ success: true, positions });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: String(err) });
+  }
 });
 
 export default router;

@@ -124,14 +124,20 @@ SKIP when ANY is true:
 - Trading history on this market is consistently losing
 
 SPREAD SIZING GUIDE:
-- Bad (≤6¢): You lose money after fees. Always SKIP.
-- OK (6–8¢): Breakeven territory. Thin margins.  
+- Bad (≤6¢): Guaranteed loss after fees. ALWAYS SKIP.
+- OK (6–8¢): Breakeven. Only trade if trend is clear.
 - Good (8–12¢): Target zone. Post orders here.
 - Excellent (>12¢): Wide market — post aggressively, size up.
 
-KEY: Place your bid CLOSE to (but at or above) the real best bid.
-Place your ask CLOSE to (but at or below) the real best ask.
-This ensures price will cross your orders when it moves through the spread.
+CRITICAL — HOW TO MAXIMIZE FILL PROBABILITY:
+Orders only fill when market price CROSSES them. To get filled:
+- Place BID at (real best bid + 1¢) — slightly above the best bid so you're "first in queue"
+- Place ASK at (real best ask - 1¢) — slightly below the best ask for same reason
+- Example: real spread 45¢ bid / 55¢ ask → set bid=0.46, ask=0.54 (8¢ spread, inside real)
+- DO NOT place orders at the midpoint — they never fill. Stay close to each edge.
+- The closer your order is to current price (within 3¢), the higher the passive fill rate.
+
+AVOID: markets where price has been stagnant for many ticks (no volatility → no fills).
 
 Respond ONLY with valid JSON (no markdown, no code blocks):
 {
