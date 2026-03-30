@@ -41,7 +41,7 @@ const markets = new Map<string, Market>(
 
 let liveMode = false;
 let lastLiveSyncAt = 0;
-const LIVE_SYNC_INTERVAL_MS = 30_000;
+const LIVE_SYNC_INTERVAL_MS = 10_000;
 
 export function isLiveMode(): boolean {
   return liveMode;
@@ -146,7 +146,7 @@ export async function initLiveMarkets(): Promise<number> {
   }
 }
 
-/** Refresh prices from Polymarket CLOB order book (every 30s) */
+/** Refresh prices from Polymarket CLOB order book (every 10s, parallel) */
 export async function syncLivePrices(): Promise<void> {
   const now = Date.now();
   if (now - lastLiveSyncAt < LIVE_SYNC_INTERVAL_MS) return;
@@ -154,29 +154,33 @@ export async function syncLivePrices(): Promise<void> {
 
   const allMarkets = Array.from(markets.values());
   const liveMarkets = allMarkets.filter((m) => m.yesTokenId);
-
   if (liveMarkets.length === 0) return;
 
-  let synced = 0;
-  for (const market of liveMarkets) {
-    try {
+  // Fetch all order books in parallel — ~200ms total instead of 12 × 200ms
+  const results = await Promise.allSettled(
+    liveMarkets.map(async (market) => {
       const book = await fetchOrderBook(market.yesTokenId!);
-      if (book.midpoint > 0) {
-        const mid = Math.max(0.02, Math.min(0.98, book.midpoint));
-        const bestBid = book.bids[0]?.price ?? mid - 0.01;
-        const bestAsk = book.asks[0]?.price ?? mid + 0.01;
+      return { market, book };
+    })
+  );
 
-        market.yesPrice = mid;
-        market.noPrice = 1 - mid;
-        market.liveBid = bestBid;
-        market.liveAsk = bestAsk;
-        market.priceHistory = [...market.priceHistory.slice(-60), mid];
-        markets.set(market.id, market);
-        synced++;
-      }
-    } catch {
-      // Skip this market on error, keep last known price
-    }
+  let synced = 0;
+  for (const result of results) {
+    if (result.status === "rejected") continue;
+    const { market, book } = result.value;
+    if (book.midpoint <= 0) continue;
+
+    const mid = Math.max(0.02, Math.min(0.98, book.midpoint));
+    const bestBid = book.bids[0]?.price ?? mid - 0.01;
+    const bestAsk = book.asks[0]?.price ?? mid + 0.01;
+
+    market.yesPrice = mid;
+    market.noPrice = 1 - mid;
+    market.liveBid = bestBid;
+    market.liveAsk = bestAsk;
+    market.priceHistory = [...market.priceHistory.slice(-60), mid];
+    markets.set(market.id, market);
+    synced++;
   }
 
   if (synced > 0) {
